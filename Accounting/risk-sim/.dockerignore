@@ -1,0 +1,9 @@
+# Read-only upstream reference for app/validation.py (see NOTICE) — never
+# shipped in the image; nothing under app/ imports from it.
+quantjourney/
+quantjourney-bt-main.zip
+
+# Local artefacts (the Dockerfile only COPYs app/, config/ and requirements*)
+__pycache__/
+*.pyc
+.pytest_cache/

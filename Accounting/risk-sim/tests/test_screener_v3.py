@@ -8,7 +8,7 @@ card extensions) and an offline end-to-end run_screen contract check.
 All offline: fake frames, injected fetchers, tmp_path caches. No network.
 """
 import json
-from datetime import date, timedelta
+from datetime import timezone, datetime, date, timedelta
 
 import numpy as np
 import pandas as pd
@@ -730,9 +730,13 @@ def test_run_screen_end_to_end_v3_contract():
     frame = _frame({"WIN": WIN, "EST": EST, "DBL": DBL, "FLAT": FLAT, "SPY": SPY, "QQQ": QQQ})
     earnings_calls, batches = [], []
 
+    # run_screen() without asof evaluates catalysts against the REAL current
+    # date, so anchor the fake earnings date to it (not the fixed TODAY).
+    run_today = datetime.now(timezone.utc).date()
+
     def fake_earnings(t):
         earnings_calls.append(t)
-        return [TODAY + timedelta(days=4)] if t == "WIN" else []
+        return [run_today + timedelta(days=4)] if t == "WIN" else []
 
     def fake_fetch(batch):
         batches.append(list(batch))
@@ -800,7 +804,7 @@ def test_run_screen_end_to_end_v3_contract():
 
     # earnings fetched for FINALISTS only (each once), cached under today's date
     assert sorted(earnings_calls) == ["DBL", "EST", "WIN"]
-    assert set(cache) == {"DBL", "EST", "WIN"} and cache["WIN"]["dates"] == [(TODAY + timedelta(days=4)).isoformat()]
+    assert set(cache) == {"DBL", "EST", "WIN"} and cache["WIN"]["dates"] == [(run_today + timedelta(days=4)).isoformat()]
 
     # list blocks + analytics documentation
     assert doc["theme_breadth"][0]["theme"] == "AI hardware supply chain" and doc["theme_breadth"][0]["n"] == 1

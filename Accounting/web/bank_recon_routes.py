@@ -160,10 +160,12 @@ async def statements(request: Request, user=Depends(login_required)):
 
 
 def _import_ctx(request: Request, cid: str, **extra) -> dict:
-    return _ctx(request, active_page="import", accounts=bank_store.get_accounts(cid, active_only=True),
+    base = dict(active_page="import", accounts=bank_store.get_accounts(cid, active_only=True),
                 template_columns=L.TEMPLATE_COLUMNS, template_notes=L.TEMPLATE_NOTES,
                 header_aliases={k: v[:6] for k, v in L.HEADER_ALIASES.items()},
-                report=None, selected_account="", **extra)
+                report=None, selected_account="")
+    base.update(extra)   # callers may override any default (e.g. selected_account, report)
+    return _ctx(request, **base)
 
 
 @router.get("/statements/import", name="bank_statement_import_get")

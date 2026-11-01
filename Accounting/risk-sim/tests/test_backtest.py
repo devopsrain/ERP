@@ -685,6 +685,216 @@ def test_run_backtest_end_to_end_offline():
     assert "NaN" not in payload
     json.loads(payload)
 
+    # validation layer keys exist even on this tiny sample (16 bars: no fold fits)
+    assert set(report["selection_bias"]) >= {"best_cell", "n_trials", "effective_n_trials",
+                                             "observed_sr", "expected_max_sr", "psr", "dsr",
+                                             "verdict"}
+    assert report["selection_bias"]["n_trials"] == len(bt.GRID_TH2) * len(bt.GRID_TH5)
+    wf = report["walk_forward"]
+    assert wf["scheme"] == "rolling" and wf["purge_days"] == 3 and wf["folds"] == []
+    assert "vol_slip" in h1 and "impact_100k" in h1
+    assert "review_unmet" in report
+    assert "Cost sensitivity" in md and "Selection-bias check" in md
+    assert "Purged walk-forward" in md and "Review checklist" in md
+    assert md.splitlines()[4].startswith("- SHARPE / DSR UNITS")   # units caveat leads
+
+
+# ---------------------------------------------------------------------------
+# validation layer wired into the backtest: slippage columns, selection bias,
+# purged walk-forward, legacy split untouched under --folds fixed
+# ---------------------------------------------------------------------------
+
+def _random_walk_frames(n=400, tickers=("A", "B", "C"), seed=0):
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range("2024-01-01", periods=n)
+    data = {}
+    for t in tickers:
+        c = 100.0 * np.cumprod(1.0 + rng.normal(0.002, 0.04, n))
+        data[("Open", t)] = c * (1.0 + rng.normal(0.0, 0.005, n))
+        data[("High", t)] = c * 1.03
+        data[("Low", t)] = c * 0.97
+        data[("Close", t)] = c
+        data[("Volume", t)] = rng.integers(500_000, 2_000_000, n).astype(float)
+    raw = pd.DataFrame(data, index=idx)
+    spy = pd.Series(100.0 * np.cumprod(1.0 + rng.normal(0.0003, 0.01, n)), index=idx)
+    return raw["Open"], raw["High"], raw["Low"], raw["Close"], raw["Volume"], spy
+
+
+def test_slippage_columns_exact_per_trade():
+    # volatility model: entry slipped by 0.1 × range/close of the SIGNAL bar
+    # (previous completed bar), exit by the exit bar's own range; H/L = C ± 1
+    n = 300 + len(SIG_CLOSES)
+    closes = [100.0] * 300 + SIG_CLOSES
+    opens = [c + 50.0 for c in closes]
+    highs, lows = [c + 1.0 for c in closes], [c - 1.0 for c in closes]
+    vols = _flat_vol(n)
+    rows = bt.build_ticker_trades(
+        "SYN", _series(opens), _series(closes), _series(vols), th2=0.10, th5=0.30,
+        holdings=[1, 3], curve_days=3, high_s=_series(highs), low_s=_series(lows),
+        impact_notional=100_000.0)
+    (trade,) = rows
+    t, e = 309, 310
+    entry = opens[e]
+    vol_entry = entry * (1.0 + 0.1 * 2.0 / closes[t])
+    for h in (1, 3):
+        x = e + h
+        vol_exit = closes[x] * (1.0 - 0.1 * 2.0 / closes[x])
+        assert trade[f"fwd_{h}_vol"] == pytest.approx(vol_exit / vol_entry - 1.0)
+        assert trade[f"fwd_{h}_vol"] < trade[f"fwd_{h}"]          # slippage only hurts
+    # impact model: σ_daily from the 20 daily returns ending at the signal bar,
+    # ADV = mean volume of those 20 bars, Q = 100k / entry open
+    c = np.array(closes)
+    rets = c[1:] / c[:-1] - 1.0                                  # rets[i] = return into bar i+1
+    sigma = rets[t - 20:t].std(ddof=1)                           # the 20 returns ending at t
+    qty = 100_000.0 / entry
+    part = np.sqrt(qty / 1e6)
+    imp_entry = entry * (1.0 + 0.1 * sigma * part)
+    imp_exit = closes[e + 1] * (1.0 - 0.1 * sigma * part)
+    assert trade["fwd_1_impact"] == pytest.approx(imp_exit / imp_entry - 1.0)
+    assert trade["fwd_1_impact"] < trade["fwd_1"]
+    # no High/Low -> vol column NaN (never guessed); impact still computed
+    rows2 = trades_for(closes, opens, holdings=(1,))
+    assert np.isnan(rows2[0]["fwd_1_vol"]) and np.isfinite(rows2[0]["fwd_1_impact"])
+    # too little history for σ/ADV -> impact NaN
+    rows3 = trades_for(SIG_CLOSES, SIG_OPENS, holdings=(1,))
+    assert np.isnan(rows3[0]["fwd_1_impact"])
+    # opt-out removes the columns entirely
+    rows4 = trades_for(SIG_CLOSES, SIG_OPENS, holdings=(1,), slippage_models=False)
+    assert "fwd_1_vol" not in rows4[0] and "fwd_1_vol" not in bt.trade_columns([1], 3, (), False)
+
+
+def test_grid_cells_carry_per_trade_sharpe_and_selection_bias_block():
+    trades = pd.DataFrame([
+        {"ret_2d": 0.06, "ret_5d": 0.16, "fwd_10": 0.10},
+        {"ret_2d": 0.11, "ret_5d": 0.31, "fwd_10": 0.20},
+        {"ret_2d": 0.21, "ret_5d": 0.51, "fwd_10": -0.10},
+        {"ret_2d": 0.30, "ret_5d": 0.60, "fwd_10": np.nan},
+    ])
+    grid = bt.grid_scan(trades, th2_list=(0.05, 0.10, 0.20), th5_list=(0.15, 0.30, 0.50))
+    cell = grid[0][0]
+    r = np.array([0.10, 0.20, -0.10])
+    assert cell["sharpe"] == pytest.approx(r.mean() / r.std(ddof=1))
+    assert cell["kurtosis"] is not None and cell["skew"] is not None
+    assert grid[2][2]["sharpe"] is None                      # single trade -> no Sharpe
+    sb = bt.selection_bias_stats(trades, th2=0.05, th5=0.15,
+                                 th2_list=(0.05, 0.10, 0.20), th5_list=(0.15, 0.30, 0.50))
+    assert sb["n_trials"] == 9
+    assert sb["best_cell"]["th2"] == 0.05 and sb["best_cell"]["n"] == 3
+    assert 1 <= sb["effective_n_trials"] <= 9
+    assert 0.0 <= sb["dsr"] <= 1.0 and 0.0 <= sb["psr"] <= 1.0
+    assert sb["baseline"]["n"] == 3
+    # empty input stays well-formed
+    empty = bt.selection_bias_stats(trades.iloc[:0], th2=0.05, th5=0.15)
+    assert empty["dsr"] is None and empty["verdict"] == "insufficient data"
+
+
+def test_walk_forward_fold_assignment_and_purge():
+    dates = pd.bdate_range("2026-01-01", periods=40)
+    # trades on every bar, return = +1% in the first 20 bars, -1% afterwards
+    trades = pd.DataFrame({
+        "entry_date": dates,
+        "fwd_10": [0.01 + 0.001 * (i % 3) for i in range(20)] + [-0.01 - 0.001 * (i % 3) for i in range(20)],
+        "exc_10": [0.0] * 40,
+    })
+    wf = bt.walk_forward_stats(trades, dates, scheme="rolling", train_days=12, test_days=6,
+                               step_days=6, purge_days=4, holding=10, cost_bps=0.0)
+    assert wf["n_folds"] == 5 and len(wf["folds"]) == 5
+    f0 = wf["folds"][0]
+    assert f0["is_n"] == 8                      # 12 IS bars minus 4 purged
+    assert f0["oos_n"] == 6
+    assert f0["is_sharpe"] > 0 and f0["oos_sharpe"] > 0
+    assert f0["purge_start"] == dates[8] and f0["purge_end"] == dates[11]
+    assert f0["oos_start"] == dates[12]
+    # later folds: OOS entirely in the losing regime
+    assert wf["folds"][-1]["oos_mean"] < 0
+    agg = wf["aggregate"]
+    assert agg["n_folds_scored"] == 5
+    assert agg["pooled_oos_n"] == 28            # bars 12..39
+    assert agg["composite_oos_sharpe"] < 0
+    assert agg["sharpe_decay"] < 0              # OOS Sharpe falls fold by fold
+    kinds = {v["metric"]: v["signal"] for v in wf["interpretation"]}
+    assert kinds["overfit_ratio"] == "warning"  # gated: losing OOS never looks robust
+    assert wf["pbo"] is None                    # no grid trades given
+    # cost shifts every per-trade return identically
+    wf2 = bt.walk_forward_stats(trades, dates, scheme="rolling", train_days=12, test_days=6,
+                                step_days=6, purge_days=4, holding=10, cost_bps=100.0)
+    assert wf2["folds"][0]["is_mean"] == pytest.approx(f0["is_mean"] - 0.01)
+    # expanding scheme: IS always starts at the first bar
+    wfe = bt.walk_forward_stats(trades, dates, scheme="expanding", train_days=12, test_days=6,
+                                step_days=6, purge_days=4, holding=10)
+    assert all(f["is_start"] == dates[0] for f in wfe["folds"])
+    # too little history -> no folds, block still well-formed
+    wf0 = bt.walk_forward_stats(trades, dates[:5], scheme="rolling", train_days=12,
+                                test_days=6, purge_days=4, holding=10)
+    assert wf0["folds"] == [] and wf0["aggregate"] is None
+
+
+def test_run_backtest_validation_layer_end_to_end():
+    opens, highs, lows, closes, volumes, spy = _random_walk_frames()
+    kw = dict(th2=0.05, th5=0.10, holdings=[1, 5, 10, 20], costs_bps=[5.0, 10.0],
+              run_grid=True, run_variants=False, train_days=120, test_days=60, step_days=60)
+    report = bt.run_backtest(opens, highs, lows, closes, volumes, spy, **kw)
+    assert report["n_signals"] > 30
+    h10 = report["per_holding"]["10"]
+    assert list(h10) == ["0bps", "5bps", "10bps", "vol_slip", "impact_100k"]
+    assert h10["vol_slip"]["n_trades"] == h10["0bps"]["n_trades"]
+    assert h10["vol_slip"]["mean"] < h10["0bps"]["mean"]          # slippage hurts
+    assert h10["impact_100k"]["mean"] < h10["0bps"]["mean"]
+    assert h10["vol_slip"]["excess_mean"] == pytest.approx(
+        h10["0bps"]["excess_mean"] + (h10["vol_slip"]["mean"] - h10["0bps"]["mean"]))
+    sb = report["selection_bias"]
+    assert sb["best_cell"] is not None and 0.0 <= sb["dsr"] <= 1.0
+    assert sb["n_trials"] == 42 and 1 <= sb["effective_n_trials"] <= 42
+    assert sb["expected_max_sr"] >= 0.0
+    wf = report["walk_forward"]
+    assert wf["scheme"] == "rolling" and wf["purge_days"] == 20 and wf["holding"] == 10
+    assert len(wf["folds"]) == 5                                     # OOS starts 120,180,...,360
+    assert all(f["oos_n"] > 0 for f in wf["folds"])
+    assert wf["pbo"]["n_trials"] == 42
+    assert {v["metric"] for v in wf["interpretation"]} >= {"efficiency", "deflated_sharpe"}
+    assert all(v["signal"] in ("ok", "caution", "warning") for v in wf["interpretation"])
+    # cell Sharpes inside each fold use the grid-minima trades, not the baseline
+    assert report["params"]["folds"] == "rolling"
+    assert report["review_unmet"] == []
+    # JSON-safe (inf overfit ratio -> null, timestamps stringified)
+    payload = json.dumps(bt._jsonable(report))
+    assert "NaN" not in payload and "Infinity" not in payload
+    md = bt.render_markdown(report)
+    for section in ("## Cost sensitivity", "vol_slip", "impact_100k",
+                    "## Selection-bias check (Deflated Sharpe)", "**DSR (best cell)**",
+                    "## Purged walk-forward (rolling", "| fold |", "PBO (rank-logit",
+                    "## Review checklist", "All mechanically checkable items are met"):
+        assert section in md
+    assert any(tag in md for tag in ("**OK**", "**CAUTION**", "**WARNING**"))
+
+    # --folds fixed: legacy train_val_oos unchanged, walk_forward absent
+    fixed = bt.run_backtest(opens, highs, lows, closes, volumes, spy, **{**kw, "folds": "fixed"})
+    assert fixed["walk_forward"] is None
+    assert fixed["train_val_oos"] == report["train_val_oos"]
+    assert fixed["per_holding"] == report["per_holding"]
+    assert "PURGE APPLIED" in " ".join(fixed["review_unmet"])
+    md_fixed = bt.render_markdown(fixed)
+    assert "## Purged walk-forward" not in md_fixed and "Train / validation / out-of-sample" in md_fixed
+
+    # --no-slippage-models: bps rows only, checklist flags it
+    plain = bt.run_backtest(opens, highs, lows, closes, volumes, spy,
+                            **{**kw, "slippage_models": False})
+    assert list(plain["per_holding"]["10"]) == ["0bps", "5bps", "10bps"]
+    assert any(u.startswith("SLIPPAGE MODELS") for u in plain["review_unmet"])
+    assert plain["per_holding"]["10"]["0bps"] == report["per_holding"]["10"]["0bps"]
+    with pytest.raises(ValueError):
+        bt.run_backtest(opens, highs, lows, closes, volumes, spy, **{**kw, "folds": "bogus"})
+
+
+def test_cli_help_lists_validation_flags(capsys):
+    with pytest.raises(SystemExit) as exc:
+        bt.main(["--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    for flag in ("--folds", "--train-days", "--test-days", "--step-days",
+                 "--impact-notional", "--no-slippage-models"):
+        assert flag in out
+
 
 def test_write_report_creates_dated_pair(tmp_path):
     report = {"params": {}, "x": np.float64(1.5)}

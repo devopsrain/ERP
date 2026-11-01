@@ -56,6 +56,16 @@ curl -s -X POST http://localhost:8080/api/v1/simulate \
   -d @examples/request_example.json | python3 -m json.tool
 ```
 
+`examples/request_example.json` is **generated** from the screener's long-term
+winners (every name in that bucket, equal 5 000 USD notional, volatility by
+theme, 0.70 correlation within a theme / 0.30 across, 20 % margin). Regenerate
+it from the latest snapshot whenever the winners list changes:
+
+```bash
+docker compose run --rm correlation-job python -m app.make_request --output /data/output/request-latest.json
+python -m app.make_request --snapshot /path/to/screener/2026-08-29.json --output examples/request_example.json   # local
+```
+
 The JSON response is the output — there are no files written on the server.
 Redirect it if you want to keep a copy, e.g. `> results/$(date +%F).json`.
 
@@ -377,7 +387,7 @@ history is never lost. Served at `GET /api/v1/screener/hits` as
 `{hits, persistence, activity}` (guarded: missing index → `{"hits": []}`);
 `activity` is described under "Research funnel" below.
 The dashboard's screener card shows a compact "Hit days" table above the
-momentum/doublers tables: the ~15 most recent dates where anything hit
+momentum/doublers tables: the 60 most recent dates where anything hit (≈ one quarter)
 (date, momentum hit count, doubler count, top ticker). Each row is
 **clickable** — it loads that date's snapshot via `/api/v1/screener/{date}`
 into the tables below, with a "viewing YYYY-MM-DD — back to latest"
@@ -616,12 +626,86 @@ docker compose run --rm correlation-job python -m app.backtest \
 Flags: `--years N` (history depth, default 8), `--holding a,b,c` (holding
 periods in trading days), `--costs a,b,c` (round-trip costs in bps; a gross
 0-bps row is always included), `--grid` (th2 × th5 threshold grid of signal
-counts + forward-10d returns), `--variants` (baseline vs +RVOL≥2 vs
+counts + forward-10d returns, **plus the Deflated-Sharpe selection-bias
+check**, see below), `--variants` (baseline vs +RVOL≥2 vs
 +52-week-high at H=10, **plus a per-variant train/val/OOS table** — same
 60/20/20 split and sign-flip warnings as the headline split, net of the
 default cost level), `--exits fixed|ma10|trail2atr|all` (dynamic exit styles,
-see below; default `fixed` = none), `--refresh-data` (ignore the cache),
-`--config/--output-dir/--universe` (same conventions as the daily job).
+see below; default `fixed` = none), `--folds rolling|expanding|fixed`
+(walk-forward scheme, default `rolling`; `fixed` = only the legacy 60/20/20
+split), `--train-days 756 --test-days 252 --step-days 252` (fold geometry in
+trading bars), `--impact-notional 100000` (USD clip for the market-impact
+slippage model), `--no-slippage-models` (flat bps rows only),
+`--refresh-data` (ignore the cache), `--config/--output-dir/--universe`
+(same conventions as the daily job).
+
+**Validation layer (`app/validation.py`, ported from the Apache-2.0
+quantjourney-bt — see `NOTICE`; the upstream source sits read-only under
+`quantjourney/` and is excluded from the image).** Everything below is pure
+numpy; nothing in `app/` imports from `quantjourney/`. One rule governs all
+of it: **every "Sharpe" in these sections is PER TRADE** — mean/std of one
+trade's H-day return with T = number of trades — never daily, never
+annualized. The report's limitations block leads with that caveat for a
+reason: the probabilities only hold in those units, and overlapping trades
+are not independent, so the real T is smaller than the trade count.
+
+- *Slippage models* (always on unless `--no-slippage-models`): two extra
+  rows appear next to the bps levels in every per-holding table and in the
+  "Cost sensitivity" matrix. `vol_slip` slips both legs by
+  0.1 × (high−low)/close of the **previous completed bar** (the signal bar
+  for the entry at the next open, the exit bar itself for the exit at its
+  close — an opening fill never reads its own bar's range). `impact_100k`
+  is Almgren-style impact η·σ·√(Q/ADV) with η = 0.1, σ = std of the 20
+  daily returns ending at the signal bar, ADV = mean volume of those 20
+  bars, and Q = `--impact-notional` ÷ entry open; the same σ/ADV is reused
+  on the exit leg so nothing after entry leaks in. Rows are NaN (and the
+  trade dropped from that row) when High/Low or 20 bars of volume history
+  are missing. If the mean survives 0 bps but dies in these rows, the edge
+  is thinner than the spread it has to cross.
+- *Selection-bias check (Deflated Sharpe, needs `--grid`)*: the grid tries
+  42 threshold cells, so the best-looking cell is the maximum of 42 noisy
+  draws. The report records the best cell's per-trade Sharpe, `n_trials`
+  (= 42), `effective_n_trials` (1 + the number of other populated cells
+  whose trade set differs from the best by more than 10% — Jaccard < 0.9 —
+  a heuristic that discounts near-duplicate nested cells; cells with fewer
+  than 10 trades do not enter the trial-std estimate because a 2-trade
+  Sharpe is noise), `E[max SR]` under the null for that many trials, the
+  **DSR** = P[best cell's true SR > E[max SR]] (≥ 0.95 robust, 0.80–0.95
+  marginal, < 0.80 likely false positive — i.e. the best cell is what luck
+  alone would produce across that many cells), and the plain **PSR** of the
+  thresholds actually in the config (P[true SR > 0]). A best cell with a
+  non-positive Sharpe is reported as "losing", never "robust".
+- *Purged walk-forward (`--folds`, default rolling)*: the trading calendar
+  is cut into folds of `--train-days` IS bars followed by `--test-days` OOS
+  bars, sliding `--step-days` bars (defaults 756/252/252 ≈ 3y/1y/1y, so 8
+  years give ~5 folds; `expanding` grows IS from the first bar instead).
+  Before each OOS window the **last max(holding) IS bars are purged**
+  (H=20 → 20 bars) so no in-sample trade is still open when OOS starts —
+  the leak that makes naive splits look good. Trades are assigned by entry
+  date. The fold table shows IS/OOS n, mean and per-trade Sharpe plus the
+  OOS excess mean vs SPY, all net of the default cost level. Beneath it:
+  mean IS vs mean OOS Sharpe, the **composite OOS Sharpe** over the pooled
+  OOS trades (the number to trust), the **overfit ratio** (mean IS SR / mean
+  OOS SR; > 1.5 caution, > 2.5 likely overfit; `inf` when OOS ≤ 0),
+  **efficiency** (mean OOS mean-return / mean IS mean-return; 1 = perfect
+  transfer, < 0.4 red flag) and **Sharpe decay** (slope of OOS Sharpe per
+  fold; negative = the edge is fading). With `--grid` the same folds also
+  yield a rank-logit **PBO**: per fold, the grid cell that is best in-sample
+  is looked up out-of-sample and ranked among all cells; PBO is the share of
+  folds where it lands in the bottom half (> 0.5 means picking the IS winner
+  is worse than a coin flip — this is the rolling form, not the full
+  combinatorial CSCV). Each metric gets an **OK / CAUTION / WARNING** line;
+  overfit ratio and Sharpe decay are forced to WARNING whenever the composite
+  OOS Sharpe is ≤ 0 — a losing strategy must never read as "robust" or
+  "stable" — and fewer than 6 folds tags the decay verdict as indicative
+  only. The legacy 60/20/20 train/val/OOS table stays in the report in every
+  mode; with `--folds fixed` it is the only OOS view.
+- *Review checklist*: the strategy-reviewer checklist (look-ahead, warm-up,
+  missing bars, benchmark, exposure, costs, slippage, trials recorded,
+  purge, OOS sample ≥ 30 trades, mode fit) is applied mechanically to the
+  report and the **unmet** items are listed at the end (and logged as
+  warnings). An empty list means the report *shows* what it should — it
+  does not certify the edge.
 
 **Excess vs SPY (alpha) columns:** every trade also gets an excess return =
 trade return − SPY close-to-close return over the **same entry/exit dates**
@@ -665,6 +749,12 @@ variant × train/val/OOS segment table), the dynamic-exits table when
 `--exits` is used, and a train/validation/out-of-sample (60/20/20 by date)
 comparison with an explicit **WARNING** when the out-of-sample mean flips
 sign vs train — the same warning is issued per variant in the segment table.
+The validation layer adds a "Cost sensitivity" matrix (bps rows + the two
+slippage rows), "Selection-bias check (Deflated Sharpe)" (with `--grid`),
+"Purged walk-forward" (fold table, aggregate line, PBO, OK/CAUTION/WARNING
+verdicts) and a closing "Review checklist" of unmet items; in the JSON these
+are `per_holding.<H>.vol_slip` / `.impact_100k`, `selection_bias`,
+`walk_forward` (null with `--folds fixed`) and `review_unmet`.
 
 **How to interpret:**
 
@@ -684,7 +774,8 @@ sign vs train — the same warning is issued per variant in the segment table.
 **Stated biases (the report leads with these):** survivorship (the universe is
 *today's* large caps — delisted losers are absent, results biased UP), no
 historical market cap (cap filter ≈ universe membership), adjusted closes
-(dividends/splits folded into returns), flat-bps costs. It is a **signal
+(dividends/splits folded into returns), stylized costs (flat bps plus two
+textbook slippage models — no order book, no borrow). It is a **signal
 study**: overlapping signals all count, no capital constraint. Additionally:
 **variant/exit selection is itself a mild overfitting risk** — comparing
 several variants and exit styles and keeping the best-looking one at the

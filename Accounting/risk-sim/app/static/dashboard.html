@@ -1377,7 +1377,7 @@ function renderHitDays(hits){
   const anyTop=h=>isObj(h.top_tickers)&&Object.keys(h.top_tickers).some(k=>(safeArr(h.top_tickers[k])||[]).length>0);
   const rows=(Array.isArray(hits)?hits:[])
     .filter(h=>h&&h.date&&((h.n_candidates||0)>0||(h.n_doublers||0)>0||anyTop(h)))
-    .slice(0,15);   /* index is newest-first already */
+    .slice(0,60);   /* index is newest-first already; 60 hit-days ≈ a quarter of history */
   const tbl=$('hitdays-table'); tbl.innerHTML='';
   if(!rows.length){
     $('hitdays-empty').classList.remove('hidden');

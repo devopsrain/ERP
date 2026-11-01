@@ -42,10 +42,28 @@ train/validation/OOS date segments, and --exits evaluates dynamic exit styles
 both capped at 20 trading days, fills at CLOSES only — conservative) for the
 baseline and 52w_high variants next to fixed H=10/H=20.
 
+VALIDATION LAYER (app/validation.py, ported from quantjourney-bt, Apache-2.0):
+  * two slippage models next to the flat bps levels — "vol_slip" (spread proportional to
+    previous bar's range / close) and "impact_<notional>k" (Almgren sqrt-impact
+    for a fixed USD clip sized off the entry open, sigma/ADV from the 20 bars
+    BEFORE entry);
+  * --grid additionally deflates the best cell's per-trade Sharpe for the
+    number of cells tried (Deflated Sharpe Ratio) -> report["selection_bias"];
+  * purged walk-forward folds (--folds rolling|expanding, default rolling)
+    with IS/OOS per-trade Sharpe per fold, overfit ratio, efficiency, Sharpe
+    decay, rank-logit PBO across grid cells and ok/caution/warning
+    interpretation -> report["walk_forward"]; the fixed 60/20/20 split stays
+    under report["train_val_oos"].
+  UNITS: every "Sharpe" in those blocks is PER TRADE (mean/std of the H-day
+  trade return, T = number of trades) — never annualized.
+
 Run (see RUNBOOK.md):
   python -m app.backtest [--years 8] [--holding 1,3,5,10,20]
                          [--costs 5,10,25,50] [--grid] [--variants]
                          [--exits fixed|ma10|trail2atr|all]
+                         [--folds rolling|expanding|fixed] [--train-days 756]
+                         [--test-days 252] [--step-days 252]
+                         [--impact-notional 100000] [--no-slippage-models]
                          [--refresh-data] [--config ...] [--output-dir ...]
 
 Outputs: <output>/backtest/report-YYYYMMDD-HHMM.json (full numbers) and
@@ -76,6 +94,7 @@ from app.momentum_screener import (
     load_screener_config,
     load_universe,
 )
+from app import validation as val
 
 logger = logging.getLogger("risk-sim.backtest")
 
@@ -103,6 +122,18 @@ DEFAULT_HOLDINGS = (1, 3, 5, 10, 20)
 DEFAULT_COSTS_BPS = (5.0, 10.0, 25.0, 50.0)
 GRID_TH2 = (0.05, 0.075, 0.10, 0.125, 0.15, 0.20)
 GRID_TH5 = (0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50)
+
+# Validation layer (app/validation.py)
+SLIP_WINDOW = 20                       # bars BEFORE entry for sigma_daily / ADV (impact model)
+DEFAULT_VOL_FACTOR = 0.1               # VolatilitySlippage: spread = 0.1 × prev-bar range/close
+DEFAULT_ETA = 0.1                      # MarketImpactSlippage temporary-impact coefficient
+DEFAULT_IMPACT_NOTIONAL = 100_000.0    # USD clip for the impact model (--impact-notional)
+FOLD_SCHEMES = ("rolling", "expanding", "fixed")
+DEFAULT_FOLDS = "rolling"
+DEFAULT_TRAIN_DAYS, DEFAULT_TEST_DAYS, DEFAULT_STEP_DAYS = 756, 252, 252
+WF_MIN_TRADES = 2                      # a per-trade Sharpe needs >= 2 trades (std)
+GRID_MIN_TRADES_FOR_BEST = 10          # a "best" grid cell needs this many trades
+GRID_OVERLAP_DISTINCT = 0.90           # cells with Jaccard < 0.9 vs the best count as distinct trials
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +379,11 @@ def build_ticker_trades(ticker: str, open_s: pd.Series, close_s: pd.Series,
                         high_s: pd.Series | None = None,
                         low_s: pd.Series | None = None,
                         spy_closes: pd.Series | None = None,
-                        exit_styles: tuple[str, ...] = ()) -> list[dict]:
+                        exit_styles: tuple[str, ...] = (),
+                        slippage_models: bool = True,
+                        vol_factor: float = DEFAULT_VOL_FACTOR,
+                        eta: float = DEFAULT_ETA,
+                        impact_notional: float = DEFAULT_IMPACT_NOTIONAL) -> list[dict]:
     """All signals for one ticker as trade rows. Pure and offline.
 
     Rows where open or close is NaN are dropped jointly, so position i-1/i+1
@@ -368,6 +403,20 @@ def build_ticker_trades(ticker: str, open_s: pd.Series, close_s: pd.Series,
     (dyn_<style>, dyn_<style>_days, dyn_<style>_exit_date, exc_dyn_<style>);
     see dynamic_exit_position. trail2atr needs `high_s`/`low_s` for the ATR —
     without them its columns stay NaN rather than degrade silently.
+
+    When `slippage_models` is on, every fixed-H return also gets two
+    SLIPPED twins (app.validation models, both legs slipped):
+      fwd_H_vol     entry = open[e] + vol_factor × range/close of the PREVIOUS
+                    completed bar (the signal bar t), exit = close[x] - the
+                    same spread off bar x's own range — needs high_s/low_s,
+                    else NaN;
+      fwd_H_impact  entry/exit moved by eta × sigma_daily × sqrt(Q / ADV) with
+                    sigma_daily = std of the SLIP_WINDOW daily close-to-close
+                    returns ending at t, ADV = mean volume of the SLIP_WINDOW
+                    bars ending at t (both strictly BEFORE the entry open, no
+                    look-ahead; the same sigma/ADV is reused on the exit leg) and
+                    Q = impact_notional / open[e] shares — NaN when fewer than
+                    SLIP_WINDOW bars of history or no volume data.
     """
     df = pd.DataFrame({"open": open_s, "close": close_s}).dropna()
     n = len(df)
@@ -380,6 +429,30 @@ def build_ticker_trades(ticker: str, open_s: pd.Series, close_s: pd.Series,
         v = volume_s.reindex(idx).to_numpy(dtype=float)
     else:
         v = np.full(n, np.nan)
+    hi_v = lo_v = None
+    if (high_s is not None and low_s is not None
+            and not high_s.dropna().empty and not low_s.dropna().empty):
+        hi_v = high_s.reindex(idx).to_numpy(dtype=float)
+        lo_v = low_s.reindex(idx).to_numpy(dtype=float)
+    vol_model = val.VolatilitySlippage(vol_factor) if slippage_models else None
+    with np.errstate(invalid="ignore", divide="ignore"):
+        daily_ret = np.concatenate([[np.nan], c[1:] / c[:-1] - 1.0])
+
+    def bar_at(j: int) -> val.Bar:
+        return val.Bar(o[j], hi_v[j], lo_v[j], c[j], v[j])
+
+    def impact_model(t: int) -> val.MarketImpactSlippage | None:
+        """sigma_daily / ADV from the SLIP_WINDOW bars ending at the SIGNAL bar t."""
+        if t < SLIP_WINDOW:
+            return None
+        rets = daily_ret[t - SLIP_WINDOW + 1:t + 1]
+        vols = v[t - SLIP_WINDOW + 1:t + 1]
+        if not (np.isfinite(rets).all() and np.isfinite(vols).all()) or vols.mean() <= 0:
+            return None
+        sigma = float(rets.std(ddof=1))
+        if not np.isfinite(sigma):
+            return None
+        return val.MarketImpactSlippage(sigma_daily=sigma, adv=float(vols.mean()), eta=eta)
 
     spy_v = None
     if spy_closes is not None:
@@ -430,6 +503,14 @@ def build_ticker_trades(ticker: str, open_s: pd.Series, close_s: pd.Series,
             "is_52w_high": bool(t >= HIGH_LOOKBACK - 1
                                 and c[t] >= c[t - HIGH_LOOKBACK + 1:t + 1].max()),
         }
+        imp, qty, vol_entry, imp_entry = None, np.nan, np.nan, np.nan
+        if vol_model is not None:
+            imp = impact_model(t)
+            qty = impact_notional / entry
+            # entry leg: previous completed bar (t) for the volatility model
+            vol_entry = (vol_model.compute(entry, qty, val.BUY, bar_at(t))
+                         if hi_v is not None else np.nan)
+            imp_entry = imp.compute(entry, qty, val.BUY) if imp is not None else np.nan
         for h in holdings:
             x = e + h
             if x < n:
@@ -438,10 +519,24 @@ def build_ticker_trades(ticker: str, open_s: pd.Series, close_s: pd.Series,
                 row[f"fwd_{h}"] = fwd
                 row[f"exit_date_{h}"] = idx[x]
                 row[f"exc_{h}"] = (fwd - sr) if np.isfinite(sr) else np.nan
+                if vol_model is not None:
+                    if hi_v is not None and np.isfinite(vol_entry) and vol_entry > 0:
+                        vol_exit = vol_model.compute(c[x], qty, val.SELL, bar_at(x))
+                        row[f"fwd_{h}_vol"] = float(vol_exit / vol_entry - 1.0)
+                    else:
+                        row[f"fwd_{h}_vol"] = np.nan
+                    if imp is not None and imp_entry > 0:
+                        imp_exit = imp.compute(c[x], qty, val.SELL)
+                        row[f"fwd_{h}_impact"] = float(imp_exit / imp_entry - 1.0)
+                    else:
+                        row[f"fwd_{h}_impact"] = np.nan
             else:
                 row[f"fwd_{h}"] = np.nan
                 row[f"exit_date_{h}"] = pd.NaT
                 row[f"exc_{h}"] = np.nan
+                if slippage_models:
+                    row[f"fwd_{h}_vol"] = np.nan
+                    row[f"fwd_{h}_impact"] = np.nan
         for d in range(1, curve_days + 1):
             x = e + d
             if x < n:
@@ -474,11 +569,14 @@ def build_ticker_trades(ticker: str, open_s: pd.Series, close_s: pd.Series,
 
 
 def trade_columns(holdings: list[int], curve_days: int = CURVE_DAYS,
-                  exit_styles: tuple[str, ...] = ()) -> list[str]:
+                  exit_styles: tuple[str, ...] = (),
+                  slippage_models: bool = True) -> list[str]:
     cols = ["ticker", "signal_date", "entry_date", "entry_open",
             "ret_2d", "ret_5d", "rvol", "is_52w_high"]
     for h in holdings:
         cols += [f"fwd_{h}", f"exit_date_{h}", f"exc_{h}"]
+        if slippage_models:
+            cols += [f"fwd_{h}_vol", f"fwd_{h}_impact"]
     cols += [f"cum_{d}" for d in range(1, curve_days + 1)]
     cols += [f"exc_cum_{d}" for d in range(1, curve_days + 1)]
     for style in exit_styles:
@@ -493,7 +591,11 @@ def build_all_trades(opens: pd.DataFrame, closes: pd.DataFrame, volumes: pd.Data
                      highs: pd.DataFrame | None = None,
                      lows: pd.DataFrame | None = None,
                      spy_closes: pd.Series | None = None,
-                     exit_styles: tuple[str, ...] = ()) -> pd.DataFrame:
+                     exit_styles: tuple[str, ...] = (),
+                     slippage_models: bool = True,
+                     vol_factor: float = DEFAULT_VOL_FACTOR,
+                     eta: float = DEFAULT_ETA,
+                     impact_notional: float = DEFAULT_IMPACT_NOTIONAL) -> pd.DataFrame:
     """Trade rows for every ticker present in `closes` (and `opens`)."""
     rows: list[dict] = []
     for t in closes.columns:
@@ -505,8 +607,12 @@ def build_all_trades(opens: pd.DataFrame, closes: pd.DataFrame, volumes: pd.Data
         rows.extend(build_ticker_trades(t, opens[t], closes[t], vol, th2=th2,
                                         th5=th5, holdings=holdings, curve_days=curve_days,
                                         high_s=hi, low_s=lo, spy_closes=spy_closes,
-                                        exit_styles=exit_styles))
-    return pd.DataFrame(rows, columns=trade_columns(holdings, curve_days, exit_styles))
+                                        exit_styles=exit_styles,
+                                        slippage_models=slippage_models,
+                                        vol_factor=vol_factor, eta=eta,
+                                        impact_notional=impact_notional))
+    return pd.DataFrame(rows, columns=trade_columns(holdings, curve_days, exit_styles,
+                                                    slippage_models))
 
 
 # ---------------------------------------------------------------------------
@@ -613,28 +719,131 @@ def continuation_curve(trades: pd.DataFrame, curve_days: int = CURVE_DAYS) -> di
     return out
 
 
+def _cell_mask(trades: pd.DataFrame, th2: float, th5: float, fwd_col: str) -> np.ndarray:
+    """Row mask of one grid cell: signal thresholds met AND a finite forward
+    return in `fwd_col`."""
+    if trades.empty:
+        return np.zeros(0, dtype=bool)
+    valid = np.isfinite(trades[fwd_col].to_numpy(dtype=float))
+    return ((trades["ret_2d"] >= th2) & (trades["ret_5d"] >= th5)).to_numpy() & valid
+
+
+def _sharpe_block(r) -> dict:
+    """Per-trade Sharpe block: sharpe = mean/std(ddof=1) PER TRADE (T =
+    trades), skew, RAW kurtosis — the inputs the PSR/DSR formulas take.
+    sharpe is None when fewer than WF_MIN_TRADES trades or zero std."""
+    sr, n, skew, kurt = val.per_period_sharpe(r)
+    ok = n >= WF_MIN_TRADES and np.isfinite(sr)
+    return {"sharpe": float(sr) if ok else None, "n": int(n),
+            "skew": float(skew) if ok else None, "kurtosis": float(kurt) if ok else None}
+
+
 def grid_scan(trades: pd.DataFrame, *, th2_list=GRID_TH2, th5_list=GRID_TH5,
               fwd_col: str = f"fwd_{GRID_FWD_DAYS}") -> list[list[dict]]:
     """Threshold grid: `trades` must have been built at thresholds <= the grid
     minima; each cell just re-filters on the stored signal-day ret_2d/ret_5d.
     n_signals counts trades with a valid forward return (gross, cost-free —
-    the grid compares signal quality, not net economics)."""
+    the grid compares signal quality, not net economics). Each cell also
+    carries the per-trade Sharpe / skew / kurtosis (see _sharpe_block) that
+    the selection-bias (DSR) check consumes."""
     out = []
-    valid = np.isfinite(trades[fwd_col].to_numpy(dtype=float)) if not trades.empty else None
     for th2 in th2_list:
         row = []
         for th5 in th5_list:
-            if trades.empty:
-                r = np.array([])
-            else:
-                mask = ((trades["ret_2d"] >= th2) & (trades["ret_5d"] >= th5)).to_numpy() & valid
-                r = trades.loc[mask, fwd_col].to_numpy(dtype=float)
+            mask = _cell_mask(trades, th2, th5, fwd_col)
+            r = trades.loc[mask, fwd_col].to_numpy(dtype=float) if mask.size else np.array([])
             row.append({
                 "th2": th2, "th5": th5, "n_signals": int(r.size),
                 "mean": float(r.mean()) if r.size else None,
                 "median": float(np.median(r)) if r.size else None,
+                **{k: v for k, v in _sharpe_block(r).items() if k != "n"},
             })
         out.append(row)
+    return out
+
+
+def selection_bias_stats(all_trades: pd.DataFrame, *, th2: float, th5: float,
+                         th2_list=GRID_TH2, th5_list=GRID_TH5,
+                         fwd_col: str = f"fwd_{GRID_FWD_DAYS}") -> dict:
+    """Deflated Sharpe of the BEST grid cell against every cell tried.
+
+    Trials = the len(th2_list) × len(th5_list) cells. The best cell is the
+    highest per-trade Sharpe among cells with >= GRID_MIN_TRADES_FOR_BEST
+    trades (falling back to any cell with a Sharpe). Because the cells are
+    nested threshold filters they share most of their trades, so the raw
+    cell count overstates the number of independent tries:
+    effective_n_trials = 1 + the number of OTHER populated cells (>= that
+    minimum) whose trade set differs from the best cell's by more than 10%
+    (Jaccard overlap < GRID_OVERLAP_DISTINCT) — a heuristic, documented
+    here, that discounts near-duplicate cells; the raw n_trials is kept
+    beside it and sqrtV[SR] is likewise estimated over the populated cells
+    only (n_trials_populated), since a 2-trade Sharpe is noise. `psr` is the
+    plain Probabilistic Sharpe of the BASELINE (th2, th5) thresholds, the
+    cell actually in the screener config, vs SR0 = 0. UNITS: per-trade
+    Sharpe, T = trades (never annualized)."""
+    n_trials = len(th2_list) * len(th5_list)
+    out = {"units": "per-trade Sharpe (mean/std of the forward return, T = trades); "
+                    "DSR deflates the best cell for n_trials/effective_n_trials",
+           "fwd_col": fwd_col, "best_cell": None, "n_trials": n_trials,
+           "effective_n_trials": None, "observed_sr": None, "expected_max_sr": None,
+           "baseline": None, "psr": None, "dsr": None, "verdict": "insufficient data"}
+    if all_trades.empty:
+        return out
+    cells = []
+    for a in th2_list:
+        for b in th5_list:
+            mask = _cell_mask(all_trades, a, b, fwd_col)
+            r = all_trades.loc[mask, fwd_col].to_numpy(dtype=float)
+            cells.append((a, b, mask, _sharpe_block(r)))
+    base_mask = _cell_mask(all_trades, th2, th5, fwd_col)
+    base = _sharpe_block(all_trades.loc[base_mask, fwd_col].to_numpy(dtype=float))
+    out["baseline"] = {"th2": th2, "th5": th5, **base}
+    if base["sharpe"] is not None:
+        out["psr"] = val.probabilistic_sharpe(base["sharpe"], n_obs=base["n"],
+                                              skewness=base["skew"], kurtosis=base["kurtosis"])
+    scored = [c for c in cells if c[3]["sharpe"] is not None]
+    if not scored:
+        return out
+    # Trial population = cells with a meaningful estimate (>= GRID_MIN_TRADES_FOR_BEST
+    # trades): a 2-trade "Sharpe" can be ±50 and would swamp sqrtV[SR] across
+    # trials. The raw n_trials still counts every cell; only the std estimate
+    # and the distinct-trial count are taken over the populated cells.
+    eligible = [c for c in scored if c[3]["n"] >= GRID_MIN_TRADES_FOR_BEST] or scored
+    best = max(eligible, key=lambda c: c[3]["sharpe"])
+    best_set = set(np.flatnonzero(best[2]))
+    distinct = 0
+    for c in eligible:
+        if c is best:
+            continue
+        s = set(np.flatnonzero(c[2]))
+        union = len(best_set | s)
+        jacc = (len(best_set & s) / union) if union else 1.0
+        if jacc < GRID_OVERLAP_DISTINCT:
+            distinct += 1
+    eff = float(min(max(1, 1 + distinct), n_trials))
+    trial_srs = [c[3]["sharpe"] for c in eligible]
+    sr_std = float(np.std(trial_srs, ddof=0)) if len(trial_srs) > 1 else 0.0
+    out["n_trials_populated"] = len(eligible)
+    b = best[3]
+    dsr = val.deflated_sharpe(trial_srs, n_trials, effective_n_trials=eff,
+                              observed_sr=b["sharpe"], n_obs=b["n"],
+                              skewness=b["skew"], kurtosis=b["kurtosis"])
+    if b["sharpe"] <= 0:
+        verdict = "losing — best cell's per-trade Sharpe <= 0"
+    elif dsr >= 0.95:
+        verdict = "robust — survives deflation for the trials run"
+    elif dsr >= 0.80:
+        verdict = "marginal"
+    else:
+        verdict = "likely false positive — best cell does not beat E[max SR] of the trials"
+    out.update({
+        "best_cell": {"th2": best[0], "th5": best[1], **b},
+        "effective_n_trials": eff,
+        "observed_sr": b["sharpe"],
+        "expected_max_sr": val.expected_max_sharpe(sr_std, eff),
+        "dsr": float(dsr),
+        "verdict": verdict,
+    })
     return out
 
 
@@ -797,6 +1006,125 @@ def segment_stats(trades: pd.DataFrame, holdings: list[int], cost_bps: float,
             "cost_bps": cost_bps, "segments": segments, "warnings": warnings}
 
 
+def _window_mask(dates: np.ndarray, start, end) -> np.ndarray:
+    return (dates >= np.datetime64(start)) & (dates <= np.datetime64(end))
+
+
+def walk_forward_stats(trades: pd.DataFrame, calendar, *, scheme: str = DEFAULT_FOLDS,
+                       train_days: int = DEFAULT_TRAIN_DAYS, test_days: int = DEFAULT_TEST_DAYS,
+                       step_days: int | None = DEFAULT_STEP_DAYS, purge_days: int,
+                       holding: int, cost_bps: float = 0.0,
+                       grid_trades: pd.DataFrame | None = None,
+                       th2_list=GRID_TH2, th5_list=GRID_TH5,
+                       dsr: float | None = None) -> dict:
+    """Purged walk-forward over the trading calendar (app.validation folds).
+
+    Trades are assigned to a fold's IS / OOS window by ENTRY date; the last
+    `purge_days` (= the longest holding) IS bars before each OOS start are
+    dropped so no IS trade is still open when OOS begins. Per fold:
+    n, mean, per-trade Sharpe (mean/std of the H=`holding` return NET of
+    `cost_bps`; T = trades — NOT annualized) for IS and OOS plus the OOS
+    excess mean vs SPY. Aggregate: mean IS / OOS Sharpe over folds with both
+    defined, composite OOS Sharpe over the POOLED OOS trades, overfit ratio
+    (mean IS SR / mean OOS SR), efficiency (mean OOS mean-return / mean IS
+    mean-return — the source uses CAGR; this is the signal-study analogue),
+    Sharpe decay (slope of OOS SR per fold). When `grid_trades` (the trades
+    built at the grid minima) is given, a [folds × cells] IS/OOS per-cell
+    Sharpe matrix feeds the rank-logit PBO: per fold, the cell that is best
+    IS -> its OOS rank among all cells -> logit; PBO = share of logits <= 0.
+    `interpretation` applies app.validation.interpret, gated on the
+    composite OOS Sharpe."""
+    fwd, excol = f"fwd_{holding}", f"exc_{holding}"
+    gen = val.expanding_folds if scheme == "expanding" else val.rolling_folds
+    cal = pd.DatetimeIndex(calendar) if len(calendar) else pd.DatetimeIndex([])
+    folds_raw = gen(cal, train_days, test_days, step_days,
+                    purge_days=purge_days, max_holding=purge_days) if len(cal) else []
+    out = {"scheme": scheme, "holding": holding, "cost_bps": cost_bps,
+           "train_days": train_days, "test_days": test_days,
+           "step_days": step_days or test_days, "purge_days": purge_days,
+           "sharpe_units": "per-trade Sharpe = mean/std of the H-day trade return "
+                           "net of cost_bps, T = trades (NOT annualized)",
+           "n_folds": len(folds_raw), "folds": [], "aggregate": None,
+           "pbo": None, "interpretation": []}
+    if not folds_raw:
+        return out
+    has_trades = not trades.empty and fwd in trades.columns
+    dates = (pd.to_datetime(trades["entry_date"]).to_numpy(dtype="datetime64[ns]")
+             if has_trades else np.array([], dtype="datetime64[ns]"))
+    r_all = trades[fwd].to_numpy(dtype=float) if has_trades else np.array([])
+    exc_all = _excess_column(trades, excol) if has_trades else np.array([])
+    if grid_trades is not None and not grid_trades.empty:
+        gdates = pd.to_datetime(grid_trades["entry_date"]).to_numpy(dtype="datetime64[ns]")
+        gfwd = f"fwd_{GRID_FWD_DAYS}"
+        g_r = grid_trades[gfwd].to_numpy(dtype=float)
+        cell_masks = [_cell_mask(grid_trades, a, b, gfwd) for a in th2_list for b in th5_list]
+    else:
+        gdates = cell_masks = None
+
+    folds, is_matrix, oos_matrix = [], [], []
+    pooled_oos: set[int] = set()
+    for f in folds_raw:
+        m_is = _window_mask(dates, f["is_start"], f["is_end"]) if has_trades else np.zeros(0, bool)
+        m_oos = _window_mask(dates, f["oos_start"], f["oos_end"]) if has_trades else np.zeros(0, bool)
+        r_is = apply_cost(r_all[m_is], cost_bps)
+        r_oos = apply_cost(r_all[m_oos], cost_bps)
+        r_is, r_oos = r_is[np.isfinite(r_is)], r_oos[np.isfinite(r_oos)]
+        b_is, b_oos = _sharpe_block(r_is), _sharpe_block(r_oos)
+        pooled_oos.update(int(i) for i in np.flatnonzero(m_oos))
+        row = {k: f[k] for k in ("fold_id", "is_start", "is_end", "oos_start", "oos_end",
+                                 "purge_start", "purge_end")}
+        row.update({
+            "is_n": b_is["n"], "oos_n": b_oos["n"],
+            "is_sharpe": b_is["sharpe"], "oos_sharpe": b_oos["sharpe"],
+            "is_mean": float(r_is.mean()) if r_is.size else None,
+            "oos_mean": float(r_oos.mean()) if r_oos.size else None,
+            "oos_excess_mean": _excess_summary(exc_all[m_oos], cost_bps)["excess_mean"]
+            if has_trades else None,
+        })
+        folds.append(row)
+        if cell_masks is not None:
+            g_is = _window_mask(gdates, f["is_start"], f["is_end"])
+            g_oos = _window_mask(gdates, f["oos_start"], f["oos_end"])
+            is_matrix.append([_sharpe_block(g_r[cm & g_is])["sharpe"] for cm in cell_masks])
+            oos_matrix.append([_sharpe_block(g_r[cm & g_oos])["sharpe"] for cm in cell_masks])
+    out["folds"] = folds
+
+    paired = [(fr["is_sharpe"], fr["oos_sharpe"], fr["is_mean"], fr["oos_mean"]) for fr in folds
+              if fr["is_sharpe"] is not None and fr["oos_sharpe"] is not None]
+    pooled = apply_cost(r_all[sorted(pooled_oos)], cost_bps) if pooled_oos else np.array([])
+    composite = _sharpe_block(pooled[np.isfinite(pooled)])["sharpe"] if pooled.size else None
+    agg = {"n_folds_scored": len(paired), "mean_is_sharpe": None, "mean_oos_sharpe": None,
+           "composite_oos_sharpe": composite, "pooled_oos_n": int(len(pooled_oos)),
+           "overfit_ratio": None, "efficiency": None, "sharpe_decay": None}
+    if paired:
+        is_s, oos_s, is_m, oos_m = (list(x) for x in zip(*paired))
+        agg.update({
+            "mean_is_sharpe": float(np.mean(is_s)),
+            "mean_oos_sharpe": float(np.mean(oos_s)),
+            "overfit_ratio": val.aggregate_overfit_ratio(is_s, oos_s),
+            "efficiency": val.aggregate_efficiency(is_m, oos_m),
+            "sharpe_decay": val.sharpe_decay(oos_s),
+        })
+    out["aggregate"] = agg
+
+    if cell_masks is not None and is_matrix:
+        im = np.array([[np.nan if v is None else v for v in row] for row in is_matrix], dtype=float)
+        om = np.array([[np.nan if v is None else v for v in row] for row in oos_matrix], dtype=float)
+        logits = val.pbo_logits(im, om)
+        pbo = val.rank_failure_rate(logits)
+        out["pbo"] = {"value": float(pbo) if np.isfinite(pbo) else None,
+                      "n_splits": int(len(logits)), "n_trials": int(len(cell_masks)),
+                      "note": "rank-logit PBO over folds × grid cells (per-fold IS winner's "
+                              "OOS rank); > 0.5 = the IS winner usually lands in the bottom "
+                              "half OOS. Not the full combinatorial CSCV."}
+    metrics = {"composite_sharpe": composite, "n_folds": len(paired),
+               "overfit_ratio": agg["overfit_ratio"], "efficiency": agg["efficiency"],
+               "sharpe_decay": agg["sharpe_decay"],
+               "pbo": (out["pbo"] or {}).get("value"), "deflated_sharpe": dsr}
+    out["interpretation"] = val.interpret(metrics)
+    return out
+
+
 def benchmark_stats(spy_closes: pd.Series, holdings: list[int]) -> dict:
     """SPY buy-and-hold total return over the whole window plus the mean
     H-trading-day return (all overlapping windows) per holding period."""
@@ -821,6 +1149,12 @@ def benchmark_stats(spy_closes: pd.Series, holdings: list[int]) -> dict:
 # ---------------------------------------------------------------------------
 
 LIMITATIONS = [
+    "SHARPE / DSR UNITS: every Sharpe in the selection-bias and walk-forward "
+    "sections is PER TRADE (mean/std of one trade's H-day return, T = number "
+    "of trades) — not daily, not annualized. The DSR/PSR probabilities are "
+    "only valid in those units; do not compare them to annualized Sharpes, "
+    "and remember that overlapping trades are not independent observations, "
+    "so the effective T is smaller than the trade count.",
     "SURVIVORSHIP BIAS: the universe is a snapshot of TODAY's large caps; "
     "names that crashed/were delisted along the way are absent, so results "
     "are biased UP.",
@@ -829,8 +1163,10 @@ LIMITATIONS = [
     "ADJUSTED PRICES: entries (opens) and exits (closes) use auto-adjusted "
     "bars, so dividends and splits are folded into returns rather than "
     "modeled explicitly.",
-    "SIMPLISTIC COSTS: a flat round-trip bps haircut per trade; no spread, "
-    "slippage, impact or borrow modeling.",
+    "SIMPLISTIC COSTS: flat round-trip bps haircuts plus two stylized "
+    "slippage models (vol_slip: spread proportional to previous bar's range; impact: "
+    "Almgren sqrt-participation for a fixed USD clip) — no order book, no "
+    "borrow, no partial fills.",
     "SIGNAL STUDY, NOT A PORTFOLIO: every signal is an independent trade, "
     "overlaps allowed, no capital constraint (except the non-overlapping "
     "H=5 equity curve used only for the drawdown figure).",
@@ -847,13 +1183,25 @@ def run_backtest(opens, highs, lows, closes, volumes, spy_closes, *,
                  holdings: list[int], costs_bps: list[float],
                  run_grid: bool = False, run_variants: bool = False,
                  exit_styles: tuple[str, ...] = (),
-                 start=None, end=None) -> dict:
+                 start=None, end=None,
+                 folds: str = DEFAULT_FOLDS, train_days: int = DEFAULT_TRAIN_DAYS,
+                 test_days: int = DEFAULT_TEST_DAYS, step_days: int = DEFAULT_STEP_DAYS,
+                 slippage_models: bool = True,
+                 impact_notional: float = DEFAULT_IMPACT_NOTIONAL) -> dict:
     """Full offline analysis on already-loaded frames -> report dict.
     `start`/`end` (dates) restrict the study to trades whose ENTRY date falls
     inside the window — e.g. start=2025-07-01, end=2025-12-31 answers "what
     would the signal have produced in H2 2025". Signals are still computed
     from the full history, so the first days of the window are not starved
-    of look-back data."""
+    of look-back data.
+
+    `folds` = rolling | expanding | fixed selects the walk-forward scheme
+    (report["walk_forward"], purge = max(holdings)); the fixed 60/20/20
+    split is ALWAYS reported under report["train_val_oos"] and is the only
+    OOS view when folds="fixed". `slippage_models` adds the vol_slip /
+    impact_<notional>k rows to per_holding."""
+    if folds not in FOLD_SCHEMES:
+        raise ValueError(f"folds must be one of {FOLD_SCHEMES}, got {folds!r}")
     need_holdings = sorted(set(holdings)
                            | {VARIANT_HOLDING, GRID_FWD_DAYS, DRAWDOWN_HOLDING}
                            | (set(DYNAMIC_EXIT_FIXED_H) if exit_styles else set()))
@@ -862,7 +1210,9 @@ def run_backtest(opens, highs, lows, closes, volumes, spy_closes, *,
     all_trades = build_all_trades(opens, closes, volumes, th2=build_th2,
                                   th5=build_th5, holdings=need_holdings,
                                   highs=highs, lows=lows, spy_closes=spy_closes,
-                                  exit_styles=exit_styles)
+                                  exit_styles=exit_styles,
+                                  slippage_models=slippage_models,
+                                  impact_notional=impact_notional)
     if (start is not None or end is not None) and not all_trades.empty:
         ed = pd.to_datetime(all_trades["entry_date"])
         mask = pd.Series(True, index=all_trades.index)
@@ -878,6 +1228,7 @@ def run_backtest(opens, highs, lows, closes, volumes, spy_closes, *,
         baseline = all_trades[base_mask].reset_index(drop=True)
 
     cost_levels = [0.0] + [c for c in costs_bps if c > 0]
+    impact_label = f"impact_{impact_notional / 1000:g}k"
 
     per_holding = {}
     for h in holdings:
@@ -886,12 +1237,22 @@ def run_backtest(opens, highs, lows, closes, volumes, spy_closes, *,
         else:
             r = baseline[f"fwd_{h}"].to_numpy(dtype=float)
             exc = baseline[f"exc_{h}"].to_numpy(dtype=float)
-        r = r[np.isfinite(r)]
         per_holding[str(h)] = {
-            f"{c:g}bps": {**distribution_stats(apply_cost(r, c)),
+            f"{c:g}bps": {**distribution_stats(apply_cost(r[np.isfinite(r)], c)),
                           **_excess_summary(exc, c)}
             for c in cost_levels
         }
+        if slippage_models:
+            # Slipped returns per trade; the excess twin is exc_H shifted by
+            # the slippage drag (fwd_slipped - fwd) so SPY stays frictionless.
+            for label, col in (("vol_slip", f"fwd_{h}_vol"), (impact_label, f"fwd_{h}_impact")):
+                if baseline.empty or col not in baseline.columns:
+                    per_holding[str(h)][label] = {"n_trades": 0, **_excess_summary([])}
+                    continue
+                rs = baseline[col].to_numpy(dtype=float)
+                with np.errstate(invalid="ignore"):
+                    exc_s = exc + (rs - r)
+                per_holding[str(h)][label] = {**distribution_stats(rs), **_excess_summary(exc_s)}
 
     drawdown = None
     if DRAWDOWN_HOLDING in holdings:
@@ -918,13 +1279,25 @@ def run_backtest(opens, highs, lows, closes, volumes, spy_closes, *,
             "dynamic_exits": "checked and filled at daily CLOSES only, capped "
                              f"at {DYN_CAP_DAYS} trading days — no intraday "
                              "fills (conservative approximation)",
+            "slippage_models": (
+                f"vol_slip: both legs slipped by {DEFAULT_VOL_FACTOR:g} × (high-low)/close "
+                "of the PREVIOUS completed bar (entry) / the exit bar (exit); "
+                f"{impact_label}: Almgren impact eta={DEFAULT_ETA:g} × sigma_daily × "
+                f"sqrt(Q/ADV) with sigma/ADV from the {SLIP_WINDOW} bars before entry and "
+                f"Q = {impact_notional:,.0f} USD / entry open"
+                if slippage_models else "disabled (--no-slippage-models)"),
+            "validation": "DSR / PSR / PBO / overfit ratio from app.validation "
+                          "(QuantJourney port); all Sharpes PER TRADE, T = trades",
         },
         "limitations": LIMITATIONS,
         "params": {"th2": th2, "th5": th5, "holdings": list(holdings),
                    "costs_bps": list(costs_bps),
                    "exit_styles": list(exit_styles),
                    "window_start": str(start) if start else None,
-                   "window_end": str(end) if end else None},
+                   "window_end": str(end) if end else None,
+                   "folds": folds, "train_days": train_days, "test_days": test_days,
+                   "step_days": step_days, "slippage_models": slippage_models,
+                   "impact_notional": impact_notional},
         "data": {
             "n_tickers_with_data": int(len(closes.columns)) if not closes.empty else 0,
             "start": calendar[0].date().isoformat() if len(calendar) else None,
@@ -942,6 +1315,18 @@ def run_backtest(opens, highs, lows, closes, volumes, spy_closes, *,
     }
     if run_grid:
         report["grid"] = grid_scan(all_trades)
+        report["selection_bias"] = selection_bias_stats(all_trades, th2=th2, th5=th5)
+    if folds != "fixed":
+        wf_holding = VARIANT_HOLDING if VARIANT_HOLDING in holdings else max(holdings)
+        report["walk_forward"] = walk_forward_stats(
+            baseline, calendar, scheme=folds, train_days=train_days,
+            test_days=test_days, step_days=step_days, purge_days=max(holdings),
+            holding=wf_holding, cost_bps=ref_cost,
+            grid_trades=all_trades if run_grid else None,
+            dsr=(report.get("selection_bias") or {}).get("dsr"))
+    else:
+        report["walk_forward"] = None
+    report["review_unmet"] = val.review_report(report)
     if run_variants:
         report["variants_h10"] = variant_stats(baseline)
         report["variants_h10_segments"] = variant_segment_stats(
@@ -988,19 +1373,19 @@ def render_markdown(report: dict) -> str:
         "",
         f"- Signal: {m['signal']} (thresholds from the screener config)",
         f"- Entry: {m['entry']}; Exit: {m['exit']}; Overlaps: {m['overlaps']}",
-        f"- Data: {d['n_tickers_with_data']} tickers, {d['start']} → {d['end']} "
+        f"- Data: {d['n_tickers_with_data']} tickers, {d['start']} -> {d['end']} "
         f"({d['n_trading_days']} trading days)",
         f"- Signals: {report['n_signals']} across "
         f"{report['n_tickers_with_signals']} tickers",
     ]
     if p.get("window_start") or p.get("window_end"):
-        lines += [f"- Study window (entry dates): {p.get('window_start') or 'start of data'} → "
+        lines += [f"- Study window (entry dates): {p.get('window_start') or 'start of data'} -> "
                   f"{p.get('window_end') or 'end of data'} — signals use the full history for look-back"]
     b = report["benchmark_spy"]
     if b.get("available"):
         per_h = ", ".join(f"H={h}: {_pct(v)}"
                           for h, v in b["mean_return_by_holding"].items())
-        lines += [f"- Benchmark SPY buy-and-hold {b['start']} → {b['end']}: "
+        lines += [f"- Benchmark SPY buy-and-hold {b['start']} -> {b['end']}: "
                   f"{_pct(b['total_return'])}; mean SPY return per window — {per_h}"]
     else:
         lines += ["- Benchmark SPY: unavailable"]
@@ -1061,6 +1446,30 @@ def render_markdown(report: dict) -> str:
             lines.append(f"| +{i} | {_pct(mn)} | {_pct(md_)} | {_pct(em)} | {_pct(ed)} |")
         lines.append("")
 
+    slip_labels = [k for k in next(iter(report["per_holding"].values()), {})
+                   if not k.endswith("bps")] if report["per_holding"] else []
+    if slip_labels:
+        lines += ["## Cost sensitivity (mean / median / exc mean per cost model)", "",
+                  "Flat bps rows plus the two slippage models from app.validation: "
+                  "`vol_slip` = both legs slipped by 0.1 × the previous completed "
+                  "bar's (high-low)/close; `impact_…k` = Almgren sqrt-participation "
+                  "impact for a fixed USD clip with sigma/ADV from the 20 bars before "
+                  "entry. A signal that only survives the 0bps row is not tradable.", ""]
+        cost_keys = list(next(iter(report["per_holding"].values())).keys())
+        lines.append("| H \\ cost | " + " | ".join(cost_keys) + " |")
+        lines.append("|---|" + "---|" * len(cost_keys))
+        for h in p["holdings"]:
+            cells = []
+            for k in cost_keys:
+                s = report["per_holding"][str(h)].get(k, {})
+                if s.get("n_trades", 0) == 0:
+                    cells.append("—")
+                else:
+                    cells.append(f"{_pct(s['mean'])} / {_pct(s['median'])} / "
+                                 f"{_pct(s.get('excess_mean'))}")
+            lines.append(f"| {h} | " + " | ".join(cells) + " |")
+        lines.append("")
+
     if "grid" in report:
         lines += [f"## Threshold grid (n signals / mean / median forward "
                   f"{GRID_FWD_DAYS}d return, gross)", ""]
@@ -1072,6 +1481,78 @@ def render_markdown(report: dict) -> str:
                      for c in row]
             lines.append(f"| {row[0]['th2']:g} | " + " | ".join(cells) + " |")
         lines.append("")
+
+    if report.get("selection_bias"):
+        sb = report["selection_bias"]
+        lines += ["## Selection-bias check (Deflated Sharpe)", "",
+                  f"{sb['n_trials']} grid cells were tried; the best cell's PER-TRADE "
+                  "Sharpe is deflated for the expected maximum of that many trials "
+                  "(Bailey & López de Prado 2014). Nested threshold cells share most "
+                  "trades, so `effective trials` counts only cells whose trade set "
+                  "differs from the best by more than 10% (Jaccard < 0.9) — a "
+                  "heuristic; the raw count is shown beside it. Units: per-trade "
+                  f"Sharpe on {sb['fwd_col']}, T = trades — never annualized.", ""]
+        if sb.get("best_cell"):
+            bc = sb["best_cell"]
+            base = sb.get("baseline") or {}
+            lines += ["| | value |", "|---|---|",
+                      f"| best cell (th2, th5) | {bc['th2']:g}, {bc['th5']:g} (n={bc['n']}) |",
+                      f"| best cell per-trade Sharpe | {_num(sb['observed_sr'], 3)} "
+                      f"(skew {_num(bc.get('skew'))}, kurtosis {_num(bc.get('kurtosis'))}) |",
+                      f"| trials / effective trials | {sb['n_trials']} / "
+                      f"{_num(sb['effective_n_trials'], 0)} |",
+                      f"| E[max SR] under the null | {_num(sb['expected_max_sr'], 3)} |",
+                      f"| **DSR (best cell)** | **{_num(sb['dsr'], 3)}** |",
+                      f"| PSR of the configured thresholds ({base.get('th2', '—')}, "
+                      f"{base.get('th5', '—')}; n={base.get('n', 0)}) | {_num(sb['psr'], 3)} |",
+                      f"| verdict | {sb['verdict']} |", ""]
+        else:
+            lines += [f"Verdict: {sb['verdict']}.", ""]
+
+    if report.get("walk_forward"):
+        wf = report["walk_forward"]
+        lines += [f"## Purged walk-forward ({wf['scheme']}, H={wf['holding']}, "
+                  f"net of {wf['cost_bps']:g} bps)", "",
+                  f"IS = {wf['train_days']} bars, OOS = {wf['test_days']} bars, step = "
+                  f"{wf['step_days']} bars, purge = last {wf['purge_days']} IS bars before "
+                  "each OOS start (no IS trade is still open at OOS start). Trades are "
+                  f"assigned by ENTRY date. {wf['sharpe_units']}.", ""]
+        if not wf["folds"]:
+            lines += ["Not enough history for a single fold at these settings.", ""]
+        else:
+            lines += ["| fold | IS window (after purge) | purged | OOS window "
+                      "| IS n / mean / SR | OOS n / mean / SR | OOS exc mean |",
+                      "|---|---|---|---|---|---|---|"]
+            for f in wf["folds"]:
+                def _d(x):
+                    return pd.Timestamp(x).date().isoformat() if x is not None else "—"
+                lines.append(
+                    f"| {f['fold_id']} | {_d(f['is_start'])} -> {_d(f['is_end'])} "
+                    f"| {_d(f['purge_start'])} -> {_d(f['purge_end'])} "
+                    f"| {_d(f['oos_start'])} -> {_d(f['oos_end'])} "
+                    f"| {f['is_n']} / {_pct(f['is_mean'])} / {_num(f['is_sharpe'], 3)} "
+                    f"| {f['oos_n']} / {_pct(f['oos_mean'])} / {_num(f['oos_sharpe'], 3)} "
+                    f"| {_pct(f['oos_excess_mean'])} |")
+            agg = wf["aggregate"] or {}
+            lines += ["",
+                      f"Aggregate over {agg.get('n_folds_scored', 0)} scored folds: mean IS SR "
+                      f"{_num(agg.get('mean_is_sharpe'), 3)}, mean OOS SR "
+                      f"{_num(agg.get('mean_oos_sharpe'), 3)}, composite OOS SR (pooled "
+                      f"{agg.get('pooled_oos_n', 0)} OOS trades) "
+                      f"{_num(agg.get('composite_oos_sharpe'), 3)}; overfit ratio "
+                      f"{_num(agg.get('overfit_ratio'))}, efficiency "
+                      f"{_num(agg.get('efficiency'))}, Sharpe decay "
+                      f"{_num(agg.get('sharpe_decay'), 3)}/fold."]
+            if wf.get("pbo"):
+                pb = wf["pbo"]
+                lines.append(f"PBO (rank-logit, {pb['n_splits']} folds × {pb['n_trials']} "
+                             f"grid cells): {_num(pb['value'], 2)} — {pb['note']}")
+            lines.append("")
+            for v in wf["interpretation"]:
+                tag = {"ok": "OK", "caution": "CAUTION", "warning": "WARNING"}[v["signal"]]
+                lines.append(f"- **{tag}** {v['metric']} = {_num(v['value'], 3)}: {v['note']}")
+            if wf["interpretation"]:
+                lines.append("")
 
     if "variants_h10" in report:
         lines += [f"## Variants at H={VARIANT_HOLDING} (gross of costs)", "",
@@ -1093,8 +1574,8 @@ def render_markdown(report: dict) -> str:
         tr_e, va_e = vs["train_end"], vs["val_end"]
         lines += [f"## Variants × train/val/OOS at H={vs['holding']} "
                   f"(net of {vs['cost_bps']:g} bps)", "",
-                  "Same 60/20/20 split by trading-day count as below: train ≤ "
-                  f"{tr_e.date().isoformat() if tr_e is not None else '—'}, validation ≤ "
+                  "Same 60/20/20 split by trading-day count as below: train <= "
+                  f"{tr_e.date().isoformat() if tr_e is not None else '—'}, validation <= "
                   f"{va_e.date().isoformat() if va_e is not None else '—'}, OOS after.", "",
                   "| variant | segment | n | win% | mean | median | PF "
                   "| exc mean | exc med |",
@@ -1143,8 +1624,8 @@ def render_markdown(report: dict) -> str:
     va_end = seg["val_end"]
     lines += ["## Train / validation / out-of-sample "
               f"(by entry date, net of {seg['cost_bps']:g} bps)", "",
-              f"Split by trading-day count 60/20/20: train ≤ "
-              f"{tr_end.date().isoformat() if tr_end is not None else '—'}, validation ≤ "
+              f"Split by trading-day count 60/20/20: train <= "
+              f"{tr_end.date().isoformat() if tr_end is not None else '—'}, validation <= "
               f"{va_end.date().isoformat() if va_end is not None else '—'}, OOS after.", "",
               "| H | train n / mean / median | val n / mean / median | oos n / mean / median |",
               "|---|---|---|---|"]
@@ -1159,9 +1640,30 @@ def render_markdown(report: dict) -> str:
         lines.append(f"**WARNING:** {w}")
     if seg["warnings"]:
         lines.append("")
+    if "review_unmet" in report:
+        unmet = report["review_unmet"]
+        lines += ["## Review checklist", "",
+                  "Mechanical pass of the strategy-review checklist (look-ahead, "
+                  "data handling, exposure, costs, multiple testing, mode fit) over "
+                  "this report. Items that cannot be checked from the numbers "
+                  "(look-ahead, warm-up, mode fit) are stated in the methodology; "
+                  "the list below is what the report itself fails to show.", ""]
+        if unmet:
+            lines += [f"- **UNMET** {item}" for item in unmet]
+        else:
+            lines += ["- All mechanically checkable items are met."]
+        lines.append("")
     lines += [
         "## How to read this",
         "",
+        "- Selection bias: the grid's best cell is the best of many tries. Read "
+        "its DSR, not its raw Sharpe — below 0.80 the best cell is what you "
+        "would expect from luck across that many cells.",
+        "- Walk-forward: an overfit ratio above 1.5 or efficiency below 0.4 means "
+        "the in-sample edge mostly does not transfer; a negative composite OOS "
+        "Sharpe means it is losing out-of-sample, whatever the IS looks like.",
+        "- Slippage rows: if the vol_slip / impact rows wipe out the mean, the edge "
+        "is thinner than the spread it has to cross.",
         "- Continuation curve up and to the right = momentum continues; "
         "hump then fade = buy strength gets faded — prefer shorter holds.",
         "- Median vs mean: momentum trades are right-skewed; a positive mean "
@@ -1262,6 +1764,22 @@ def main(argv: list[str] | None = None) -> int:
                              "trail2atr (close < highest-close-since-entry - "
                              "2*ATR14), all (both); capped at 20 trading days, "
                              "fills at closes only (default: fixed = none)")
+    parser.add_argument("--folds", choices=FOLD_SCHEMES, default=DEFAULT_FOLDS,
+                        help="walk-forward scheme for the OOS evaluation: rolling "
+                             "(fixed-width IS window, default), expanding (IS grows "
+                             "from the first bar) or fixed (only the legacy 60/20/20 "
+                             "train/val/OOS split). Purge = the longest --holding.")
+    parser.add_argument("--train-days", type=int, default=DEFAULT_TRAIN_DAYS,
+                        help=f"IS window in trading days (default {DEFAULT_TRAIN_DAYS})")
+    parser.add_argument("--test-days", type=int, default=DEFAULT_TEST_DAYS,
+                        help=f"OOS window in trading days (default {DEFAULT_TEST_DAYS})")
+    parser.add_argument("--step-days", type=int, default=DEFAULT_STEP_DAYS,
+                        help=f"bars between successive OOS starts (default {DEFAULT_STEP_DAYS})")
+    parser.add_argument("--impact-notional", type=float, default=DEFAULT_IMPACT_NOTIONAL,
+                        help="USD clip for the market-impact slippage model; quantity = "
+                             f"notional / entry open (default {DEFAULT_IMPACT_NOTIONAL:,.0f})")
+    parser.add_argument("--no-slippage-models", action="store_true",
+                        help="skip the vol_slip / impact cost rows (flat bps only)")
     parser.add_argument("--start", default=None, metavar="YYYY-MM-DD",
                         help="only trades ENTERED on/after this date (e.g. 2025-07-01)")
     parser.add_argument("--end", default=None, metavar="YYYY-MM-DD",
@@ -1312,7 +1830,11 @@ def main(argv: list[str] | None = None) -> int:
                           th2=th2, th5=th5,
                           holdings=args.holding, costs_bps=args.costs,
                           run_grid=args.grid, run_variants=args.variants,
-                          exit_styles=exit_styles, start=w_start, end=w_end)
+                          exit_styles=exit_styles, start=w_start, end=w_end,
+                          folds=args.folds, train_days=args.train_days,
+                          test_days=args.test_days, step_days=args.step_days,
+                          slippage_models=not args.no_slippage_models,
+                          impact_notional=args.impact_notional)
     report["params"]["years"] = args.years
     report["params"]["universe"] = universe["name"]
     report["data"]["failed_tickers"] = manifest.get("failed_tickers", [])
@@ -1328,6 +1850,11 @@ def main(argv: list[str] | None = None) -> int:
         logger.warning("%s", w)
     for w in report.get("variants_h10_segments", {}).get("warnings", []):
         logger.warning("%s", w)
+    for v in (report.get("walk_forward") or {}).get("interpretation", []):
+        if v["signal"] == "warning":
+            logger.warning("walk-forward %s = %.3f: %s", v["metric"], v["value"], v["note"])
+    for item in report.get("review_unmet", []):
+        logger.warning("review checklist unmet: %s", item)
     logger.info("wrote %s and %s", json_path, md_path)
     return 0
 
