@@ -515,6 +515,54 @@ only**, cached in `/data/output/catalyst-cache.json` for 7 days; `--asof` /
 `--backfill` never fetch — they use the cache as is (relative to the as-of
 date) and otherwise report `unknown`.
 
+*Fundamentals* (`row.fundamentals`) — earnings context for every finalist:
+`{available, currency, eps_ttm, eps_forward, profitable, eps_growth_yoy
+{value, label}, revenue_growth_yoy, quarter, quarter_compared,
+net_income_annual, net_income_change_annual {value, label}, revenue_annual,
+revenue_growth_annual, fiscal_year, net_margin, pe_trailing, pe_forward,
+last_report {date, eps_estimate, eps_reported, surprise}, earnings_backed}`.
+Growth figures are fractions. Year on year compares the latest quarter with
+the quarter 330–400 days earlier. A change is a percentage only when both
+periods were profitable; otherwise `value` is null and `label` says
+`turned_profitable`, `turned_loss`, `loss_narrowing` or `loss_widening`.
+`earnings_backed` is true when quarterly revenue grew and EPS grew or turned
+profitable; it adds the `earnings_backed` confirmation. Fundamentals are
+**information only**: they never gate a bucket and are not part of the score
+or the queue tier. Source: yfinance `info`, `quarterly_income_stmt`,
+`income_stmt` and the last reported row of `get_earnings_dates`, for
+**finalists only**, cached in `/data/output/fundamentals-cache.json` for 7
+days and refreshed early when a company reported in the last 14 days and the
+cache predates that report.
+
+Past snapshots get **point-in-time** fundamentals (`point_in_time: true`,
+`as_of`): only figures published before the snapshot date are used.
+`--backfill-range` / `--asof` attach them for the days they write; for
+snapshots already on disk run
+
+```bash
+docker compose run --rm correlation-job python -m app.momentum_screener --attach-fundamentals 2026-08-07:
+```
+
+(add `--force` to recompute rows that already have figures). Nothing else in
+a snapshot changes. What is and is not available for a past date:
+
+- EPS of the latest quarter, EPS TTM, EPS year-on-year, last surprise: from
+  the dated earnings-report history, typically back to 2017. "Reported EPS"
+  is the headline figure of the release, often the adjusted (non-GAAP) one.
+- Annual net income / revenue change: once the fiscal year was published.
+- Quarterly revenue year-on-year, and therefore `earnings_backed`: only when
+  Yahoo still serves BOTH quarters with a revenue figure. It serves 5-7
+  quarters and the oldest are often empty, so expect this for snapshot dates
+  in the last three to four months only.
+- Forward EPS and forward P/E: never (nobody stored the old estimates).
+
+About 2 seconds per ticker on the first run (cached for 7 days in
+`fundamentals-cache.json`, saved every 50 tickers so an interrupted run
+resumes); attached snapshots are roughly twice as large. Coverage is
+patchy for small and foreign listings; missing data shows as a dash. The
+first run after deployment fetches every finalist (about four Yahoo calls
+each) and is noticeably slower; later runs read the cache.
+
 *Data quality* (`row.data_quality`) — only for |ret_90d| or |ret_270d| >
 200% (`{"checked": false}` otherwise): `{checked, status "ok"|"warning",
 max_daily_move, jump_days [dates with |move| > 50%], splits [{date, ratio}
@@ -781,6 +829,82 @@ study**: overlapping signals all count, no capital constraint. Additionally:
 several variants and exit styles and keeping the best-looking one at the
 n≈100 scale needs out-of-sample confirmation before acting on it. Numbers are
 for hypothesis evaluation, not expected live returns.
+
+### Paper trading — CFD simulation (DRAFT, runs after the screener)
+
+`app/paper_engine.py` turns the screener's research queue into **simulated**
+long CFD positions under the fixed rules in `config/paper_rules.json`. No
+broker is connected; nothing leaves the machine except Yahoo price downloads
+and, if configured, one Telegram message per run. The purpose is evidence:
+do these rules make money after CFD costs, on paper and over past snapshots?
+
+**Rules** (`config/paper_rules.json`, bind-mounted, edit on the host, no
+rebuild; missing or invalid keys fall back to the defaults):
+
+| Section | What it controls |
+|---|---|
+| `entry` | buckets and queue tiers traded (default tier A), ignored risk flags, liquidity tiers, minimum price, skip when earnings are within N days, optional `require_earnings_backed`, entries per day |
+| `sizing` | `risk_per_trade` (1% of equity) / `stop_pct` (8%) give the share count, then caps: position 15% and theme 30% of equity, 10 positions, gross leverage 1.5 |
+| `exit` | stop touched, queue tier in `exit_tiers` (C, D), or `max_holding_bars` (20) |
+| `cfd` | margin 20%, close-out when equity < 50% of margin, financing 7.5%/year on the notional per calendar night, slippage 10 bps a side, commission |
+| `risk_gate` | Monte-Carlo VaR of the whole book including the new position (measured 60-bar volatility and correlation) must stay under 8% of equity |
+| `safety` | no new entries once equity is 20% below the start |
+
+**Daily bar order**: financing for the nights since the last bar, fills at the
+open, stops on the low (at the open if it gapped through), mark at the close,
+margin close-out, time exits queued. A snapshot's orders can only fill on a
+later open: a live snapshot generated before 13:00 UTC trades its own date's
+open, anything else (including every backfilled snapshot) the next day.
+Today's partial bar is never used.
+
+**Live account**: starts from the newest snapshot the first time the daily
+job runs with `"enabled": true` (it does not replay history). State lives in
+`/data/output/paper/state.json`.
+
+```bash
+docker compose run --rm correlation-job python -m app.paper_engine --run     # run the daily step now
+docker compose run --rm correlation-job python -m app.paper_engine --reset   # delete the live paper account
+```
+
+**Backtest by replay**: the same code walks stored snapshots with a fresh
+account and prints a scorecard with a verdict (`too_early` under 30 trades,
+`no_edge`, `unconvincing`, `promising`). Snapshots must exist first.
+
+```bash
+docker compose run --rm correlation-job python -m app.momentum_screener --backfill-range 2026-06-01:2026-11-30
+docker compose run --rm correlation-job python -m app.paper_engine --replay 2026-06-01:2026-11-30
+```
+
+The result is `/data/output/paper/replay-latest.json`, shown under "Last
+replay" on the dashboard. Change a rule, replay again, compare. Remember that
+every extra variant tried makes a good-looking result less trustworthy.
+
+**Dashboard and API**: the "Paper trading — CFD simulation" card shows
+equity, open positions, planned orders, the scorecard, closed trades, the
+decision log and the rules in force. `GET /api/v1/paper?run=live|replay`.
+
+**Telegram alert** (optional): create a bot with @BotFather, then put both
+values in `risk-sim/.env` on the server (never in git) and recreate the job
+container. Without them no message is sent.
+
+```bash
+RISKSIM_TELEGRAM_BOT_TOKEN=123456:ABC...
+RISKSIM_TELEGRAM_CHAT_ID=123456789
+```
+
+**Limits of this draft — read before trusting a number**
+
+- Daily bars: the order of open, high and low inside a day is unknown. A stop
+  is assumed to fill at the stop price unless the bar opened below it.
+- Yahoo adjusted prices. A split while a position is open is not handled.
+- Replays inherit the backfill caveats: market-cap filtering uses current
+  caps, the universe is today's list (survivorship bias), and earnings dates
+  and fundamentals are absent unless cached, so the earnings rules do not act.
+- Financing, slippage and margin figures are placeholders. Replace them with
+  your broker's real terms.
+- Long only, one currency, no dividend adjustments on CFD positions.
+- A replay is one period with one rule set. Treat a good result as a reason
+  to test another period and keep paper trading, not as a reason to trade.
 
 ### Manual one-off run
 

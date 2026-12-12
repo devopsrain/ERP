@@ -55,7 +55,7 @@
                     <small class="text-muted">
                         {{ tier.get('description', '') }}<br>
                         {{ _('Max') }} {{ tenant.max_users }} {{ _('users') }} &bull; {{ _('Max') }} {{ tenant.max_employees }} {{ _('employees') }} &bull;
-                        {{ '{:,.0f}'.format(tier.get('price_monthly_etb', 0)) }} ETB/{{ _('month') }}
+                        {% if tier.get('price_monthly_etb') %}{{ '{:,.0f}'.format(tier.price_monthly_etb) }} ETB/{{ _('month') }}{% else %}{{ _('Price') }}: {{ _(tier.get('price_label', 'To be determined')) }}{% endif %}
                     </small>
                 </div>
                 <div class="mb-2">

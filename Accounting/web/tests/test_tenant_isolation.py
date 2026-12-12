@@ -462,7 +462,7 @@ class TestProviderAdminRoutes:
             'tin_number': 'TIN-999',
         }, follow_redirects=True)
         assert resp.status_code == 200
-        assert b'New Tenant Co' in resp.data or b'created' in resp.data.lower()
+        assert b'New Tenant Co' in resp.content or b'created' in resp.content.lower()
 
     def test_provider_api_tenants(self, provider_client):
         resp = provider_client.get('/provider/api/tenants')

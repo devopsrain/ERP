@@ -30,7 +30,7 @@
   <div class="head">
     <div>
       <h1>{{ _('Certificate of Analysis') }}</h1>
-      <div>{{ company.get('name') or company.get('company_name') or _('Belayab Cable Manufacturing PLC') }}</div>
+      <div>{{ company.get('name') or company.get('company_name') or '' }}</div>
       {% if company.get('address') %}<div style="color:#555">{{ company.address }}</div>{% endif %}
     </div>
     <div style="text-align:right">

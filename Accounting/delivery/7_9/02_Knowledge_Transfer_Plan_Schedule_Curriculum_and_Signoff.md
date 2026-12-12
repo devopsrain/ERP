@@ -1,8 +1,8 @@
-# AICC ERP Section 7.9
+# EBMS ERP Section 7.9
 # Knowledge Transfer Plan, Schedule, Curriculum, and Sign-Off Forms
 
 ## 1. Objective
-Ensure AICC technical and operational teams can independently operate, support, secure, and evolve the ERP platform.
+Ensure Client technical and operational teams can independently operate, support, secure, and evolve the ERP platform.
 
 ## 2. Target Audience
 - Executive Stakeholders
@@ -75,7 +75,7 @@ Ensure AICC technical and operational teams can independently operate, support, 
 | Practical Tasks Completion | >= 85% |
 | Admin Recovery Drill Pass Rate | 100% critical scenarios |
 | Security Procedure Validation | 100% |
-| Final Handover Acceptance | Signed by AICC and vendor leads |
+| Final Handover Acceptance | Signed by the Client and vendor leads |
 
 ## 8. Sign-Off Forms
 
@@ -90,7 +90,7 @@ Ensure AICC technical and operational teams can independently operate, support, 
 | | | | | | |
 
 ### 8.3 Final Knowledge Transfer Acceptance
-| Item | Vendor Lead | AICC Lead | Status | Date |
+| Item | Vendor Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | Training Delivery Completed | | | | |
 | Materials Delivered | | | | |

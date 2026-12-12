@@ -141,16 +141,20 @@ class PayrollItem:
 class EthiopianPayrollCalculator:
     """Ethiopian payroll calculation engine"""
     
-    # Ethiopian Income Tax Brackets (2026 rates)
+    # Ethiopian employment income tax brackets — Income Tax (Amendment)
+    # Proclamation No. 1395/2025, in force from Hamle 2017 E.C. (July 2025).
+    # Six monthly bands; marginal rates applied progressively.
+    # VERIFY against the gazetted text / Ministry of Revenues before each
+    # fiscal year: the figures below follow the published summaries.
     INCOME_TAX_BRACKETS = [
-        (600, 0.00),      # First 600 ETB - 0%
-        (1650, 0.10),     # Next 1050 ETB (600-1650) - 10%
-        (3200, 0.15),     # Next 1550 ETB (1650-3200) - 15%
-        (5250, 0.20),     # Next 2050 ETB (3200-5250) - 20%
-        (7800, 0.25),     # Next 2550 ETB (5250-7800) - 25%
-        (10900, 0.30),    # Next 3100 ETB (7800-10900) - 30%
-        (float('inf'), 0.35)  # Above 10900 ETB - 35%
+        (2000, 0.00),         # 0 – 2,000 ETB          - 0 %
+        (4000, 0.15),         # 2,001 – 4,000 ETB      - 15 %
+        (7000, 0.20),         # 4,001 – 7,000 ETB      - 20 %
+        (10000, 0.25),        # 7,001 – 10,000 ETB     - 25 %
+        (14000, 0.30),        # 10,001 – 14,000 ETB    - 30 %
+        (float('inf'), 0.35)  # above 14,000 ETB       - 35 %
     ]
+    TAX_PROCLAMATION = "Income Tax (Amendment) Proclamation No. 1395/2025"
     
     # Pension rates
     EMPLOYEE_PENSION_RATE = 0.07  # 7%

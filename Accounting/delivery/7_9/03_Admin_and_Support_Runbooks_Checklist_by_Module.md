@@ -1,4 +1,4 @@
-# AICC ERP Section 7.9
+# EBMS ERP Section 7.9
 # Admin and Support Runbooks Checklist by Module
 
 ## 1. Usage
@@ -77,7 +77,7 @@ Use this structure for each module runbook.
 
 ## 6. Sign-Off Checklist
 
-| Item | Module Owner | Support Lead | Security Lead | AICC Reviewer | Date |
+| Item | Module Owner | Support Lead | Security Lead | Client Reviewer | Date |
 |---|---|---|---|---|---|
 | Admin Guide Approved | | | | | |
 | L1/L2/L3 Runbooks Approved | | | | | |

@@ -53,7 +53,7 @@
                         <td>{{ tier.max_users }}</td>
                         <td>{{ tier.max_employees }}</td>
                         <td>{{ tier.modules | length }}</td>
-                        <td>{{ '{:,.0f}'.format(tier.price_monthly_etb) }} ETB</td>
+                        <td>{% if tier.price_monthly_etb %}{{ '{:,.0f}'.format(tier.price_monthly_etb) }} ETB{% else %}{{ _(tier.price_label) }}{% endif %}</td>
                     </tr>
                     {% endfor %}
                     </tbody>

@@ -25,16 +25,19 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# ── Ethiopian income tax brackets (Proclamation 1263/2023) ───────
-# (monthly_income_upper_limit, rate, deduction)
+# ── Ethiopian employment income tax brackets ─────────────────────
+# Income Tax (Amendment) Proclamation No. 1395/2025, in force from
+# Hamle 2017 E.C. (July 2025). Six monthly bands, tax-free up to 2,000.
+# (monthly_income_upper_limit, rate, quick deduction) — the deduction
+# makes `income * rate - deduction` equal the progressive marginal sum.
+# VERIFY against the gazetted text before each fiscal year.
 _TAX_BRACKETS = [
-    (600,      0.00,  0.00),
-    (1_650,    0.10,  60.00),
-    (3_200,    0.15,  142.50),
-    (5_250,    0.20,  302.50),
-    (7_800,    0.25,  565.00),
-    (10_900,   0.30,  955.00),
-    (float("inf"), 0.35, 1_500.00),
+    (2_000,    0.00,  0.00),
+    (4_000,    0.15,  300.00),
+    (7_000,    0.20,  500.00),
+    (10_000,   0.25,  850.00),
+    (14_000,   0.30,  1_350.00),
+    (float("inf"), 0.35, 2_050.00),
 ]
 
 # Pension contribution rates

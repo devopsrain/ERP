@@ -269,6 +269,18 @@
   .tdot-downtrend { background: var(--bad); border-color: var(--bad); }
   .tdot-unknown { background: transparent; border-color: var(--text-muted); }
   .rvol-weak { color: var(--bad); }
+  .paper-tab {
+    font: inherit; font-size: 12.5px; padding: 4px 12px; margin-right: 6px; cursor: pointer;
+    color: var(--text-secondary); background: transparent;
+    border: 1px solid var(--text-muted); border-radius: 999px;
+  }
+  .paper-tab.active { color: var(--good); border-color: var(--good); font-weight: 600; }
+  #paper-meta { color: var(--text-muted); font-size: 12.5px; margin: 0 0 10px; }
+  #paper-curve svg { width: 100%; height: 90px; display: block; margin: 4px 0 2px; }
+  #paper-curve polyline { fill: none; stroke: var(--good); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  #paper-curve line { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+  .fund-up { color: var(--good); }
+  .fund-down { color: var(--bad); }
   /* research queue: four tier columns, each a strip of clickable pills */
   .queue-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
   .queue-col {
@@ -558,6 +570,49 @@
         <h3>Report card — how past picks did</h3>
         <div class="heatmap-wrap"><table class="datatable" id="report-card-table"></table></div>
         <p class="footnote" id="report-card-footnote"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- CFD paper-trading simulation (app/paper_engine.py, /api/v1/paper).
+       Hidden until a live account or a replay result exists. -->
+  <section id="paper-section" class="hidden">
+    <div class="card">
+      <h2>Paper trading — CFD simulation <span class="pill">draft</span></h2>
+      <p id="paper-meta"></p>
+      <p class="caveat">Simulation only. No broker is connected and no order
+        leaves this machine. The rules are a first draft to be judged on the
+        scorecard below, not a recommendation to trade.</p>
+      <p>
+        <button type="button" class="paper-tab" id="paper-tab-live">Live paper account</button>
+        <button type="button" class="paper-tab" id="paper-tab-replay">Last replay</button>
+      </p>
+      <p id="paper-empty" class="footnote hidden"></p>
+      <div id="paper-body">
+        <div class="mini-tiles" id="paper-tiles"></div>
+        <p id="paper-verdict" class="caveat"></p>
+        <div id="paper-curve" class="hidden">
+          <svg id="paper-curve-svg" viewBox="0 0 100 100" preserveAspectRatio="none" role="img"></svg>
+          <p class="footnote" id="paper-curve-note"></p>
+        </div>
+
+        <h3>Open positions</h3>
+        <div class="heatmap-wrap"><table class="datatable" id="paper-positions"></table></div>
+        <h3>Planned orders for the next open</h3>
+        <div class="heatmap-wrap"><table class="datatable" id="paper-orders"></table></div>
+        <h3>Scorecard</h3>
+        <div class="why" id="paper-scorecard"></div>
+        <h3 id="paper-trades-title">Closed trades</h3>
+        <div class="heatmap-wrap"><table class="datatable" id="paper-trades"></table></div>
+        <details>
+          <summary>Decision log (why names were planned, resized or skipped)</summary>
+          <div class="heatmap-wrap"><table class="datatable" id="paper-decisions"></table></div>
+        </details>
+        <details>
+          <summary>Rules in force</summary>
+          <div class="why" id="paper-rules"></div>
+        </details>
+        <p class="footnote" id="paper-footnote"></p>
       </div>
     </div>
   </section>
@@ -1551,6 +1606,40 @@ function catalystInfo(r){
     return {text:'Earnings −'+to+'d',title:'reports in '+to+' day(s)'+when,sort:-to};
   return {text:'Earnings',title:'earnings date'+(c.earnings_date?' '+c.earnings_date:' unknown'),sort:999};
 }
+/* ---- fundamentals (EPS, growth, annual income change, last surprise).
+   Snapshots written before this block existed simply have no `fundamentals`
+   key: every helper then returns null and the cells show a dash. */
+const CHANGE_TEXT={turned_profitable:'turned profitable',turned_loss:'turned to loss',
+  loss_narrowing:'loss narrowing',loss_widening:'loss widening',flat:'flat'};
+const fundOf=r=>isObj(r.fundamentals)&&r.fundamentals.available?r.fundamentals:null;
+/* {value,label} -> display text; a percentage only when both periods were profitable */
+function changeText(c){
+  if(!isObj(c))return '—';
+  if(isNum(c.value))return fmtSignedPct(c.value);
+  return c.label?(CHANGE_TEXT[c.label]||humanize(c.label)):'—';
+}
+/* sortable number for a {value,label} change: labelled turnarounds rank above/below any % */
+function changeSort(c){
+  if(!isObj(c))return null;
+  if(isNum(c.value))return c.value;
+  const rank={turned_profitable:1e6,loss_narrowing:1e5,flat:0,loss_widening:-1e5,turned_loss:-1e6};
+  return c.label in rank?rank[c.label]:null;
+}
+const changeClass=c=>{
+  if(!isObj(c))return '';
+  if(isNum(c.value))return c.value>0?'fund-up':(c.value<0?'fund-down':'');
+  if(c.label==='turned_profitable'||c.label==='loss_narrowing')return 'fund-up';
+  if(c.label==='turned_loss'||c.label==='loss_widening')return 'fund-down';
+  return '';
+};
+const fmtEps=v=>isNum(v)?(v<0?'−':'')+Math.abs(v).toFixed(2):'—';
+const fmtMoney=v=>isNum(v)?(v<0?'−$':'$')+fmtBig(Math.abs(v)):'—';
+function fundCell(tr,text,cls,title){
+  const td=cell(tr,text,true);
+  if(cls)td.classList.add(cls);
+  if(title)td.title=title;
+  return td;
+}
 function setupTip(s){
   const rules=analyticsDoc&&isObj(analyticsDoc.setup_rules)?analyticsDoc.setup_rules[s]:null;
   const base='setup: '+(SETUP_TEXT[s]||humanize(s));
@@ -1615,6 +1704,32 @@ function bucketColumns(winners){
       const c=catalystInfo(r);
       const td=cell(tr,c?c.text:'—',false);
       if(c)td.title=c.title;
+    }},
+    {key:'eps',h:'EPS',num:1,title:'earnings per share, trailing twelve months (negative = loss-making)',
+     val:r=>{const f=fundOf(r);return f&&isNum(f.eps_ttm)?f.eps_ttm:null;},render:(tr,r)=>{
+      const f=fundOf(r);
+      fundCell(tr,f?fmtEps(f.eps_ttm):'—',f&&isNum(f.eps_ttm)&&f.eps_ttm<0?'fund-down':'',
+        f?'EPS TTM '+fmtEps(f.eps_ttm)+' · forward '+fmtEps(f.eps_forward)
+          +' · P/E '+numOr(f.pe_trailing,1)+' · forward P/E '+numOr(f.pe_forward,1):'no fundamentals from the data source');
+    }},
+    {key:'eps_yoy',h:'EPS YoY',num:1,title:'EPS, latest quarter vs the same quarter a year earlier',
+     val:r=>{const f=fundOf(r);return f?changeSort(f.eps_growth_yoy):null;},render:(tr,r)=>{
+      const f=fundOf(r);
+      fundCell(tr,f?changeText(f.eps_growth_yoy):'—',f?changeClass(f.eps_growth_yoy):'',
+        f&&f.quarter?'quarter ending '+f.quarter+(f.quarter_compared?' vs '+f.quarter_compared:''):'');
+    }},
+    {key:'rev_yoy',h:'Rev YoY',num:1,title:'revenue, latest quarter vs the same quarter a year earlier',
+     val:r=>{const f=fundOf(r);return f&&isNum(f.revenue_growth_yoy)?f.revenue_growth_yoy:null;},render:(tr,r)=>{
+      const f=fundOf(r); const v=f?f.revenue_growth_yoy:null;
+      fundCell(tr,pctOr(v),isNum(v)?(v>0?'fund-up':(v<0?'fund-down':'')):'',
+        f&&f.quarter?'quarter ending '+f.quarter+(f.quarter_compared?' vs '+f.quarter_compared:''):'');
+    }},
+    {key:'ni_chg',h:'Income YoY',num:1,title:'net income, last full fiscal year vs the year before',
+     val:r=>{const f=fundOf(r);return f?changeSort(f.net_income_change_annual):null;},render:(tr,r)=>{
+      const f=fundOf(r);
+      fundCell(tr,f?changeText(f.net_income_change_annual):'—',f?changeClass(f.net_income_change_annual):'',
+        f?'net income '+fmtMoney(f.net_income_annual)+(f.fiscal_year?' · fiscal year ending '+f.fiscal_year:'')
+          +(f.currency&&f.currency!=='USD'?' · reported in '+f.currency:''):'');
     }},
     {key:'risk',h:'Risk',val:r=>(safeArr(r.risk_flags)||[]).length,render:(tr,r)=>{
       const td=el('td');
@@ -1707,7 +1822,8 @@ function renderBucket(b){
 
   const notes=['sorted by '+col.h+(sort.dir<0?' desc':' asc')+' — click a header to re-sort',
                'click a row for the “why is this moving?” panel',
-               'returns are close-to-close on adjusted daily bars; RS = return minus SPY over the same window'];
+               'returns are close-to-close on adjusted daily bars; RS = return minus SPY over the same window',
+               'EPS / growth / income are information only (weekly from Yahoo, live snapshots only) — they never filter or score a name'];
   if(b.winners)notes.push('ranked long-window names; 270d may be blank when there is not enough history');
   if(capUnknown)notes.push(capUnknown+' “? unknown” market cap(s) are kept and flagged, never silently dropped');
   foot.textContent=notes.join(' · ');
@@ -1761,6 +1877,26 @@ function whyPanel(r){
   kv('Setup',SETUP_TEXT[s]||humanize(s));
   const c=catalystInfo(r);
   kv('Catalyst',c?c.text+' — '+c.title:'—');
+  const fu=fundOf(r);
+  if(fu){
+    const cur=fu.currency&&fu.currency!=='USD'?' ('+fu.currency+')':'';
+    kv('Earnings (EPS)','TTM '+fmtEps(fu.eps_ttm)+' · forward '+fmtEps(fu.eps_forward)
+       +' · '+(fu.profitable===true?'profitable':(fu.profitable===false?'loss-making':'profitability unknown')));
+    kv('Growth, latest quarter','EPS '+changeText(fu.eps_growth_yoy)+' · revenue '+pctOr(fu.revenue_growth_yoy)
+       +(fu.quarter?' · quarter ending '+fu.quarter:''));
+    kv('Annual income'+cur,'net income '+fmtMoney(fu.net_income_annual)+' · change '+changeText(fu.net_income_change_annual)
+       +' · revenue '+fmtMoney(fu.revenue_annual)+' ('+pctOr(fu.revenue_growth_annual)+')'
+       +' · net margin '+pctOr(fu.net_margin).replace(/^\+/,''));
+    const lr=isObj(fu.last_report)?fu.last_report:{};
+    kv('Last report',(lr.date||'date unknown')+' · reported '+fmtEps(lr.eps_reported)+' vs estimate '+fmtEps(lr.eps_estimate)
+       +' · surprise '+pctOr(lr.surprise));
+    kv('Valuation','P/E '+numOr(fu.pe_trailing,1)+' · forward P/E '+numOr(fu.pe_forward,1));
+    kv('Earnings backed',fu.earnings_backed===true?'yes — revenue and EPS both grew year on year'
+       :(fu.earnings_backed===false?'no — the move is not matched by growing revenue and EPS':'unknown'));
+  }else{
+    const why=isObj(r.fundamentals)&&r.fundamentals.reason?humanize(r.fundamentals.reason):'not in this snapshot';
+    kv('Earnings','no fundamentals — '+why);
+  }
   kv('Risk flags',(safeArr(r.risk_flags)||[]).join(', ')||'none');
   kv('Confirmations',(safeArr(r.confirmations)||[]).join(', ')||'none');
   const f=isObj(r.freshness)?r.freshness:{};
@@ -2200,8 +2336,191 @@ async function loadDate(date){
   }
 }
 
+/* ---- Paper trading (CFD simulation): /api/v1/paper?run=live|replay.
+   The whole section stays hidden until one of the two runs exists. Every
+   renderer tolerates missing keys, like the screener card. ---- */
+let paperRun='live';
+const money=v=>isNum(v)?(v<0?'−':'')+Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:0}):'—';
+const signedMoney=v=>isNum(v)?(v<0?'−':'+')+Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:0}):'—';
+const px=v=>isNum(v)?v.toFixed(2):'—';
+const goodBad=(td,v)=>{if(isNum(v)&&v!==0)td.classList.add(v>0?'fund-up':'fund-down');return td;};
+const VERDICT_TEXT={too_early:'Too early to judge',no_edge:'No edge',unconvincing:'Unconvincing',promising:'Promising'};
+function paperTable(id,headers,rows,emptyText){
+  const tbl=$(id); tbl.innerHTML='';
+  if(!rows.length){
+    const tr=el('tr'); const td=cell(tr,emptyText,false); td.colSpan=headers.length; tbl.appendChild(tr); return;
+  }
+  const thead=el('thead'); const hr=el('tr');
+  for(const [h,num,title] of headers){const th=cell(hr,h,!!num,'th'); if(title)th.title=title;}
+  thead.appendChild(hr); tbl.appendChild(thead);
+  const tbody=el('tbody');
+  for(const fill of rows){const tr=el('tr'); fill(tr); tbody.appendChild(tr);}
+  tbl.appendChild(tbody);
+}
+function paperCurve(curve,start){
+  const svg=$('paper-curve-svg');
+  const NS=svg.namespaceURI;                 /* no literal URL: page stays CDN-free */
+  svg.textContent='';
+  const pts=(safeArr(curve)||[]).filter(p=>isObj(p)&&isNum(p.equity));
+  if(pts.length<2){show('paper-curve',false);return;}
+  const vals=pts.map(p=>p.equity).concat(isNum(start)?[start]:[]);
+  const lo=Math.min(...vals), hi=Math.max(...vals), span=(hi-lo)||1;
+  const y=v=>(95-(v-lo)/span*90).toFixed(2);
+  svg.setAttribute('aria-label','equity curve from '+pts[0].date+' to '+pts[pts.length-1].date);
+  if(isNum(start)){
+    const base=document.createElementNS(NS,'line');
+    base.setAttribute('x1','0'); base.setAttribute('x2','100'); base.setAttribute('y1',y(start)); base.setAttribute('y2',y(start));
+    svg.appendChild(base);
+  }
+  const line=document.createElementNS(NS,'polyline');
+  line.setAttribute('points',pts.map((p,i)=>(i/(pts.length-1)*100).toFixed(2)+','+y(p.equity)).join(' '));
+  svg.appendChild(line);
+  $('paper-curve-note').textContent='equity '+pts[0].date+' → '+pts[pts.length-1].date+' · low '+money(lo)+' · high '+money(hi)
+    +' · dashed line = starting equity';
+  show('paper-curve',true);
+}
+function paperKv(box,k,v){
+  const d=el('div','kv');
+  d.appendChild(el('span','k',k));
+  d.appendChild(el('span','v',v==null||v===''?'—':String(v)));
+  box.appendChild(d);
+}
+function renderPaper(doc){
+  const sc=isObj(doc.scorecard)?doc.scorecard:{};
+  const cur=doc.currency||'';
+  const rp=isObj(doc.replay)?doc.replay:null;
+  $('paper-meta').textContent=(rp
+      ?'replay of '+rp.snapshots+' snapshot(s) '+rp.from+' → '+rp.to+(rp.backfilled_snapshots?' ('+rp.backfilled_snapshots+' backfilled)':'')
+      :'live paper account started '+(doc.started||'?'))
+    +' · last bar '+(doc.last_bar||'none yet')+' · updated '+(doc.updated_utc||'?')
+    +(doc.halted?' · HALTED since '+doc.halted+' (drawdown limit) — no new entries':'');
+
+  const tiles=$('paper-tiles'); tiles.innerHTML='';
+  const positions=(safeArr(doc.positions)||[]).filter(isObj);
+  tiles.appendChild(miniTile('Equity',money(doc.equity),cur+' · started '+money(doc.starting_equity)));
+  tiles.appendChild(miniTile('Return',pctOr(sc.return_on_equity),(sc.benchmark||'SPY')+' '+pctOr(sc.benchmark_return),
+    'account return since the start, next to the benchmark over the same bars'));
+  tiles.appendChild(miniTile('Open positions',String(positions.length),'open P&L '+signedMoney(sc.open_pnl)));
+  tiles.appendChild(miniTile('Margin used',money(doc.margin_used),isNum(doc.equity)&&doc.equity>0&&isNum(doc.margin_used)
+    ?Math.round(doc.margin_used/doc.equity*100)+'% of equity':null));
+  tiles.appendChild(miniTile('Closed trades',isNum(sc.trades)?String(sc.trades):'—','win rate '+shareOr(sc.win_rate)));
+  tiles.appendChild(miniTile('Max drawdown',pctOr(sc.max_drawdown),'financing paid '+money(sc.financing_total)));
+
+  const v=isObj(sc.verdict)?sc.verdict:null;
+  $('paper-verdict').textContent=v?(VERDICT_TEXT[v.label]||humanize(v.label))+' — '+v.text:'';
+  show('paper-verdict',!!v);
+  paperCurve(doc.equity_curve,doc.starting_equity);
+
+  paperTable('paper-positions',
+    [['Ticker'],['Shares',1],['Entry'],['Entry px',1],['Last',1],['Stop',1],['P&L',1],['Return',1],['Bars',1,'trading days held'],['Financing',1],['Theme']],
+    positions.map(p=>tr=>{
+      const pnl=isNum(p.shares)&&isNum(p.last_close)&&isNum(p.entry_price)?p.shares*(p.last_close-p.entry_price):null;
+      const ret=isNum(p.last_close)&&isNum(p.entry_price)&&p.entry_price>0?p.last_close/p.entry_price-1:null;
+      cell(tr,p.ticker||'?',false).classList.add('cell-ticker');
+      cell(tr,isNum(p.shares)?String(p.shares):'—',true); cell(tr,p.entry_date||'—',false);
+      cell(tr,px(p.entry_price),true); cell(tr,px(p.last_close),true); cell(tr,px(p.stop),true);
+      goodBad(cell(tr,signedMoney(pnl),true),pnl); goodBad(cell(tr,pctOr(ret),true),ret);
+      cell(tr,isNum(p.bars_held)?String(p.bars_held):'—',true); cell(tr,money(p.financing),true);
+      cell(tr,p.theme||'—',false);
+    }),'No open positions.');
+
+  const pending=(safeArr(doc.pending)||[]).filter(isObj);
+  paperTable('paper-orders',
+    [['Side'],['Ticker'],['Shares',1],['Ref price',1,'price in the snapshot that produced the order'],['Planned stop',1],
+     ['Fills from'],['Signal'],['Reason'],['Score',1]],
+    pending.map(o=>tr=>{
+      cell(tr,o.side==='sell'?'Sell':'Buy',false); cell(tr,o.ticker||'?',false).classList.add('cell-ticker');
+      cell(tr,isNum(o.shares)?String(o.shares):'—',true); cell(tr,px(o.ref_price),true); cell(tr,px(o.planned_stop),true);
+      cell(tr,o.fill_from||'—',false); cell(tr,o.signal_date||'—',false); cell(tr,humanize(o.reason||''),false);
+      cell(tr,isNum(o.score)?String(o.score):'—',true);
+    }),'No orders planned.');
+
+  const box=$('paper-scorecard'); box.innerHTML='';
+  paperKv(box,'Net result',signedMoney(sc.net_pnl)+' '+cur+' · '+pctOr(sc.return_on_equity)+' vs '+(sc.benchmark||'SPY')+' '+pctOr(sc.benchmark_return));
+  paperKv(box,'Trades',(isNum(sc.trades)?sc.trades:'—')+' closed · win rate '+shareOr(sc.win_rate)+' · avg '+numOr(sc.avg_bars_held,1)+' bars held');
+  paperKv(box,'Per trade','mean '+pctOr(sc.mean_return_pct)+' · avg win '+pctOr(sc.avg_win_pct)+' · avg loss '+pctOr(sc.avg_loss_pct));
+  paperKv(box,'Trade quality','profit factor '+numOr(sc.profit_factor,2)+' · expectancy '+numOr(sc.expectancy_r,2)+' R · max drawdown '+pctOr(sc.max_drawdown));
+  paperKv(box,'Chance the edge is real',isNum(sc.prob_edge_positive)?Math.round(sc.prob_edge_positive*100)+'% (per-trade probabilistic Sharpe; needs 10+ trades)':'not enough trades');
+  paperKv(box,'Costs','financing '+money(sc.financing_total)+' · commission '+money(sc.commission_total));
+  const exits=isObj(sc.exits_by_reason)?Object.entries(sc.exits_by_reason).map(([k,n])=>humanize(k)+' '+n).join(' · '):'';
+  paperKv(box,'Exits',exits||'none yet');
+  paperKv(box,'Signals','planned '+(sc.planned??'—')+' · resized '+(sc.resized??'—')+' · skipped '+(sc.skipped??'—')
+    +' · blocked by risk gate '+(sc.skipped_by_risk_gate??'—'));
+  paperKv(box,'Period',(sc.first_bar||'—')+' → '+(sc.last_bar||'—')+' · '+(sc.bars??0)+' bars');
+
+  const trades=(safeArr(doc.trades)||[]).filter(isObj).slice().reverse();
+  $('paper-trades-title').textContent='Closed trades'+(isNum(doc.trades_total)&&doc.trades_total>trades.length
+    ?' (latest '+trades.length+' of '+doc.trades_total+')':'');
+  paperTable('paper-trades',
+    [['Ticker'],['Shares',1],['Entry'],['Exit'],['Entry px',1],['Exit px',1],['Net P&L',1,'after financing and commission'],
+     ['Return',1],['R',1,'net result as a multiple of the amount risked'],['Bars',1],['Exit reason'],['Tier'],['Score',1]],
+    trades.map(t=>tr=>{
+      cell(tr,t.ticker||'?',false).classList.add('cell-ticker');
+      cell(tr,isNum(t.shares)?String(t.shares):'—',true); cell(tr,t.entry_date||'—',false); cell(tr,t.exit_date||'—',false);
+      cell(tr,px(t.entry_price),true); cell(tr,px(t.exit_price),true);
+      goodBad(cell(tr,signedMoney(t.net_pnl),true),t.net_pnl); goodBad(cell(tr,pctOr(t.return_pct),true),t.return_pct);
+      cell(tr,numOr(t.r_multiple,2),true); cell(tr,isNum(t.bars_held)?String(t.bars_held):'—',true);
+      cell(tr,humanize(t.reason||''),false); cell(tr,t.tier||'—',false); cell(tr,isNum(t.score)?String(t.score):'—',true);
+    }),'No closed trades yet.');
+
+  const decisions=(safeArr(doc.decisions)||[]).filter(isObj).slice().reverse();
+  paperTable('paper-decisions',[['Date'],['Ticker'],['Action'],['Detail']],
+    decisions.map(x=>tr=>{
+      cell(tr,x.date||'—',false); cell(tr,x.ticker||'—',false); cell(tr,humanize(x.action||''),false); cell(tr,x.reason||'',false);
+    }),'No decisions recorded yet.');
+
+  const rb=$('paper-rules'); rb.innerHTML='';
+  const rules=isObj(doc.rules)?doc.rules:{};
+  for(const [section,vals] of Object.entries(rules)){
+    if(!isObj(vals))continue;
+    paperKv(rb,humanize(section),Object.entries(vals).map(([k,val])=>humanize(k)+' '+(Array.isArray(val)?val.join('/')||'none':val)).join(' · '));
+  }
+  const cav=(safeArr(doc.caveats)||[]).map(String);
+  $('paper-footnote').textContent=['prices are Yahoo adjusted daily bars; orders fill at the next open, stops on the day’s low',
+    'edit config/paper_rules.json to change the rules'].concat(cav).join(' · ');
+}
+async function loadPaper(run){
+  paperRun=run||paperRun;
+  for(const r of ['live','replay'])$('paper-tab-'+r).classList.toggle('active',r===paperRun);
+  let doc=null;
+  try{doc=await fetchJson('/api/v1/paper?run='+paperRun);}catch(err){doc=null;}
+  const ok=isObj(doc)&&doc.available;
+  show('paper-body',ok); show('paper-empty',!ok);
+  if(!ok){
+    $('paper-meta').textContent='';
+    $('paper-empty').textContent=paperRun==='replay'
+      ?'No replay yet. Run: docker compose run --rm correlation-job python -m app.paper_engine --replay FROM:TO'
+      :'No live paper account yet. It starts on the next daily run when config/paper_rules.json has "enabled": true.';
+    return false;
+  }
+  try{renderPaper(doc);}
+  catch(err){
+    console.error('paper card failed to render',err);
+    show('paper-body',false); show('paper-empty',true);
+    $('paper-empty').textContent='paper-trading card failed to render — '+(err&&err.message?err.message:String(err));
+  }
+  return true;
+}
+async function initPaper(){
+  $('paper-tab-live').addEventListener('click',()=>loadPaper('live'));
+  $('paper-tab-replay').addEventListener('click',()=>loadPaper('replay'));
+  /* show the section when either run exists; prefer the live account */
+  let any=await loadPaper('live');
+  if(!any)any=await loadPaper('replay');
+  if(!any)await loadPaper('live');   /* neither exists: reset the tab, section stays hidden */
+  show('paper-section',any);
+}
+
 async function init(){
   loadScreener();   /* independent of the correlation snapshots — fire and forget */
+  initPaper().catch(err=>console.error('paper section failed to load',err));
+  fetchJson('/api/v1/version').then(v=>{       /* version footer, from app/VERSION */
+    const p=document.createElement('p');
+    p.id='app-version';
+    p.textContent='risk-sim v'+v.version;
+    p.style.cssText='text-align:center;opacity:.6;font-size:12px;margin:16px 0';
+    document.body.appendChild(p);
+  }).catch(()=>{});
   const sel=$('date-select');
   try{
     const {dates}=await fetchJson('/api/v1/correlations');

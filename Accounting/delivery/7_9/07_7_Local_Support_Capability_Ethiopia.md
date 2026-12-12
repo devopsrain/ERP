@@ -31,7 +31,7 @@ Local, qualified support capability must be maintained in Ethiopia for the full 
 | Medium/Low | Scheduled support window |
 
 ## 6. Sign-Off
-| Item | Bidder Lead | AICC Lead | Status | Date |
+| Item | Bidder Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | Local Team Evidence Approved | | | | |
 | On-site Commitment Approved | | | | |

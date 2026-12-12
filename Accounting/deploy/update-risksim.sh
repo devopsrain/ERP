@@ -19,4 +19,5 @@ if [ "${1:-}" = "--run-job" ]; then
 fi
 
 printf "dashboard: "; curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8080/ || true
+printf "version  : "; curl -s http://localhost:8080/api/v1/version || true; echo " (expected $(cat app/VERSION))"
 echo "Done — EBMS was not touched. Hard-refresh the dashboard (Ctrl+Shift+R)."

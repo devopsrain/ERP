@@ -1,6 +1,6 @@
 # Commercial Module — Sales Order & Marketing Management
 
-EBMS module for the cable-manufacturing tender (Belayab Cable Manufacturing PLC).
+EBMS module for a cable-manufacturing ERP tender.
 Mounted at **`/commercial`**; sidebar entry *Commercial*. Works stand-alone and
 links to Manufacturing, Quality, Inventory, ERCA, VAT, Payments and the Approval
 engine when those modules are present.

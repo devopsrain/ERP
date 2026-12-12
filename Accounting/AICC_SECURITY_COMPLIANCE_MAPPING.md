@@ -1,6 +1,6 @@
-# AICC ERP Security Compliance Mapping (Sections 6.1-6.8)
+# EBMS ERP Security Compliance Mapping (Sections 6.1-6.8)
 
-This document maps implemented controls in the system to AICC security requirements.
+This document maps implemented controls in the system to the Client's security requirements.
 
 ## 6.1 System Security Controls and Risk Management
 - Input validation controls: Form and JSON validation across route handlers; central password policy (`validate_password` in `web/auth_data_store.py`) enforced on registration, self-service password change, admin password reset, and token-based reset.

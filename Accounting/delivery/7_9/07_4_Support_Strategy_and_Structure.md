@@ -1,7 +1,7 @@
 # Section 7.4 Support Strategy and Structure
 
 ## 1. Strategy Objective
-Define a sustainable support model that ensures continuity, rapid recovery, and long-term capability building at AICC.
+Define a sustainable support model that ensures continuity, rapid recovery, and long-term capability building at the Client.
 
 ## 2. Support Organization
 | Role | Responsibility |
@@ -15,7 +15,7 @@ Define a sustainable support model that ensures continuity, rapid recovery, and 
 | DBA/Infra Lead | Data platform and infrastructure resilience |
 
 ## 3. Responsibility Split (RACI Summary)
-| Activity | Bidder | AICC |
+| Activity | Bidder | Client |
 |---|---|---|
 | Incident handling | R/A | C/I |
 | Business validation | C | R/A |
@@ -30,7 +30,7 @@ Define a sustainable support model that ensures continuity, rapid recovery, and 
 
 ## 5. Capacity Building Plan
 - Joint shadowing during first support cycles.
-- Reverse shadowing for AICC analysts.
+- Reverse shadowing for Client analysts.
 - Quarterly skills assessment and refresher training.
 
 ## 6. Governance Cadence
@@ -42,7 +42,7 @@ Define a sustainable support model that ensures continuity, rapid recovery, and 
 | Quarterly | Strategy review | Roadmap alignment and capability maturity |
 
 ## 7. Sign-Off
-| Item | Bidder Lead | AICC Lead | Status | Date |
+| Item | Bidder Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | RACI Approved | | | | |
 | Escalation Model Approved | | | | |

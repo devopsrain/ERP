@@ -1,371 +1,238 @@
-# 🇪🇹 Ethiopian Accounting System
-## Complete Business Management Solution
+# 🇪🇹 EBMS — Ethiopian Business Management System
+## Accounting, Tax, People, Operations and Industry Suites in One Platform
 
-**🚧 VERSION 2.0 - ACTIVE DEVELOPMENT 🚧**  
+**SALES DECK v2.1 — aligned with product release 2.4.0**
 **Developed by DevOpsRain Technologies**
 
-> **Note**: This is v2.0 development version. For baseline reference see v1/  
-> **Status**: Active development - All changes go here  
-> **Last Modified**: February 20, 2026
+> **Note**: v2 is the active sales version. For the original baseline see v1/.
+> **Last Modified**: November 2, 2026
+> **Pricing**: all tier prices are *to be determined* and must be confirmed by management before quoting.
 
 ---
 
 ## 📋 Executive Summary
 
-Transform your Ethiopian business operations with our comprehensive, locally-compliant accounting system designed specifically for Ethiopian businesses of all sizes.
+EBMS is a web-based business management system built for Ethiopian companies. It started as an
+accounting and VAT system and has grown into a full ERP: 38 integrated modules covering accounting and
+ERCA tax reporting, payroll and HR, procurement and inventory, projects, manufacturing with quality
+management, commercial sales, security-services operations and bank reconciliation. It runs in Amharic or
+English, shows Ethiopian-calendar dates next to Gregorian ones, and records mobile-money payments from
+Telebirr, CBE Birr and M-Pesa.
 
 ### 🎯 Key Value Proposition
-- **100% Ethiopian VAT Compliant** - Built-in 15% VAT calculations
-- **Complete Payroll Integration** - Ethiopian tax structure & pension calculations
-- **Multi-Language Support** - English interface with Ethiopian business standards
-- **Cloud-Ready Architecture** - Modern web-based platform
-- **Excel Integration** - Seamless import/export capabilities
+- **Built for Ethiopia** — 15 % VAT, withholding, ERCA monthly returns, gapless invoice numbering, Ethiopian payroll tax and pension, Ethiopian calendar, Amharic interface
+- **One system instead of many** — finance, people, operations and industry workflows share one database, one login and one approval engine
+- **Open platform** — REST API, API keys, signed webhooks, Telegram bot, customer and supplier portal, Nextcloud document storage
+- **Runs where you want it** — on your own server (on-premise) or in the cloud; secure remote access through a private VPN
+- **Industry depth** — manufacturing (cable and process plants), quality management, commercial sales, and manned-guarding operations out of the box
 
 ---
 
 ## 🏢 Target Market
 
 ### Primary Markets
-- **SMEs (2-50 employees)** - Growing businesses needing structured accounting
-- **Medium Enterprises (50-200 employees)** - Established companies requiring compliance
-- **Large Corporations (200+ employees)** - Multi-branch operations with complex needs
+- **SMEs (2–50 employees)** — structured accounting, VAT and payroll without an accounting department
+- **Medium enterprises (50–200 employees)** — compliance, approvals, multi-branch and multi-company control
+- **Large organisations (200+ employees)** — manufacturing, quality, commercial and operations suites with full audit trail
 
 ### Industry Verticals
-- Manufacturing & Trading Companies
-- Service Providers & Consultancies  
-- Retail & Wholesale Operations
-- Construction & Real Estate
-- Import/Export Businesses
+- Manufacturing and process industries (cable, wire, plastics, food)
+- Security-services and facility-management companies
+- Trading, import/export and distribution
+- Construction, real estate and project-based businesses
+- Service providers, consultancies and training organisations
 
 ---
 
-## 🚀 Core Features & Modules
+## 🚀 Modules
 
-### 1. 📊 Comprehensive Dashboard
-- Real-time financial overview
-- Key performance indicators
-- Interactive charts and reports
-- Multi-company view support
+### A. Accounting & Tax
+1. **Chart of Accounts** — Ethiopian account structures, multi-level categories
+2. **Journal Entries** — double-entry bookkeeping, automated postings from payroll, manufacturing, sales, bank adjustments and depreciation
+3. **VAT Portal** — 15 % VAT on income, expenses and capital, supplier TIN management
+4. **ERCA Tax Outputs** *(2.2)* — monthly VAT return, withholding register and return, gapless tamper-evident invoice and receipt numbering, PDF/Excel exports, audit export
+5. **Income & Expense Tracking** — categories, period filters, salary integration
+6. **Transactions** — Excel import, flagging rules, import history
+7. **Finance Management** — general ledger, receivables and payables, budgets, cost centres, shareholders and dividends
+8. **Fixed Assets** *(2.2)* — Ethiopian tax classes, straight-line / declining / sum-of-years / units-of-production schedules, automatic monthly depreciation, disposals
+9. **Bank Reconciliation** *(2.4)* — statement import from CBE, Awash and other bank exports, automatic matching, bank charges and interest posting, reconciliation statement and cash position
+10. **Mobile Money Payments** *(2.2)* — Telebirr, CBE Birr, M-Pesa, bank and cash accounts; statement import; provider notifications; reconciliation against VAT records
+11. **Forecasting** — cash-flow and revenue projections from live data
 
-### 2. 💰 VAT Portal & Compliance
-- Automated VAT calculations (15%)
-- VAT return preparation
-- Supplier TIN management
-- Tax-deductible expense tracking
-- Government report formatting
+### B. People
+12. **Payroll** — Ethiopian tax brackets, pension 7 % / 11 %, allowances and deductions, payslips, bank file, Excel import
+13. **HRM** — leave, performance reviews, KPIs, training, promotions, grievances, disciplinary records
+14. **Learning Management** — courses, learning paths, quizzes, certificates, skill matrix
+15. **Communication** — internal channels, threads, files, presence
+16. **Letters & E-Signatures** — templates and signed official letters
 
-### 3. 👥 Advanced Payroll System
-- Ethiopian tax bracket calculations
-- Pension fund contributions
-- Employee category management (Regular, Contract, Executive, Casual)
-- Payslip generation & reporting
-- Excel-based employee import
+### C. Operations & Assets
+17. **Inventory** — items, categories, movements, allocations, maintenance, requisitions, Excel import
+18. **Procurement** — vendors, purchase requisitions, purchase orders, goods receipt, invoices, tenders
+19. **Bid Tracker** — tender pipeline, deadlines, bid results with bidder and price, admin-only confidential supplier documents
+20. **Contracts** — contract register, events and reminders, upload and preview of the signed contract
+21. **CPO Management** — cash payment orders and returns
+22. **Machinery & Equipment** — fleet, sites, transfers, maintenance, fuel, shift logs, certifications
+23. **Project Management** — work breakdown structure, tasks, contractors, payments, daily site reports
+24. **Event Management** — venues, bookings, services, visitors
+25. **Stakeholder Management** — share register, transactions, dividends
 
-### 4. 📚 Chart of Accounts
-- Ethiopian accounting standards
-- Customizable account structures
-- Multi-level categorization
-- Automated account coding
+### D. Industry Suites
+26. **Manufacturing** *(2.3)* — plants, work centres, machines, product master, technical data sheets, bills of material, routings with process parameters, production plans and capacity, raw-material plans, production orders with the full plan → release → confirm → close cycle, hourly shop-floor logging, scrap and downtime, costing, 10 production reports and a live process map
+27. **Quality Management** *(2.3)* — inspection plans and specifications (IEC / Ethiopian Standard / ISO), raw-material, in-process and final inspections, certificates of analysis, calibration, complaints, CAPA, non-conformance reports, audits, SPC charts
+28. **Commercial — Sales & Marketing** *(2.3)* — customers and credit limits, price lists, proforma → sales order (three approvers) → manufacturing request → delivery → dispatch → invoice → receipts, returns and credit notes, forecasts, territories, commissions, campaigns and leads
+29. **Security Operations** *(2.4)* — clients, sites and posts, guard profiles with licence and firearm-permit expiry, weekly rosters, attendance with GPS check-in, kit register, incidents, coverage reports and a monthly attendance-to-payroll feed
 
-### 5. 📝 Journal Entry Management
-- Double-entry bookkeeping
-- Automated ledger posting
-- Transaction audit trails
-- Period-end adjustments
+### E. Platform
+30. **Approval Engine** *(2.2)* — amount-banded workflows, sequential or require-all steps, delegation, inbox, escalation reminders
+31. **Report Builder** *(2.2)* — pick a data source, filter, group, chart; output to HTML, Excel, CSV or PDF; schedule by e-mail
+32. **Customer & Supplier Portal** *(2.2)* — invite-based access; customers see invoices, CPOs, projects and tickets; suppliers see POs, payments, RFQs and upload documents
+33. **Webhooks & API Keys** *(2.2)* — signed outbound events with retries, scoped API keys per company, inbound receiver
+34. **Telegram Bot** *(2.2)* — today's figures, monthly summary, bids, approvals, stock, payments, guard check-in; daily digest
+35. **Documents on Nextcloud** *(2.2)* — browse, search, share links, versioning; local storage fallback
+36. **Multi-Company** — consolidated view, per-company data isolation, central user management
+37. **Security & Audit (SIEM)** — login history, security events, alerts, audit trail
+38. **Backup, Versioning & Monitoring** — scheduled backups to S3-compatible storage, release registry, uptime monitoring
 
-### 6. 💼 Income & Expense Tracking
-- Category-based expense management
-- Timeframe filtering (Month/Quarter/Year)
-- Salary expense integration
-- Automatic IT expense creation
-- Supplier invoice tracking
+---
 
-### 7. 🏢 Multi-Company Support
-- Consolidated reporting
-- Inter-company transactions
-- Branch office management
-- Centralized user access
-
-### 8. 📈 Advanced Reporting
-- Trial Balance generation
-- Profit & Loss statements
-- Balance Sheet preparation
-- Cash flow analysis
-- Custom report builder
+## 🇪🇹 Ethiopian-Native by Design *(2.2)*
+- **Amharic interface** — every screen, menu and report label; switch per user
+- **Ethiopian calendar** — E.C. date next to every Gregorian date, E.C. date picker, fiscal year Hamle 1 – Sene 30
+- **Ethiopian Birr** and TIN handling throughout
+- **ERCA-ready outputs** — VAT return, withholding return and receipts in the required layouts
+- **Mobile money** — the payment channels your customers actually use
 
 ---
 
 ## 💡 Competitive Advantages
 
-### ✅ Ethiopian-First Design
-- Built specifically for Ethiopian business environment
-- Local tax structure integration
-- Ethiopian Birr (ETB) native support
-- TIN number management
+### ✅ Breadth without integration projects
+Finance, HR, operations and industry suites are one application. A sales order approved in Commercial
+creates the production order in Manufacturing, posts the invoice to VAT and ERCA, and feeds the ledger. A
+guard's attendance in Security Operations becomes overtime and night allowance in Payroll.
 
-### ✅ Modern Technology Stack
-- Web-based platform (works on any device)
-- High-performance data storage (Parquet files)
-- Cloud deployment ready
-- Mobile-responsive design
+### ✅ Modern, open technology
+- Web-based (FastAPI, PostgreSQL); works on any device, mobile-responsive
+- REST API, API keys and webhooks for integration with banks, e-commerce and government systems
+- Containerised deployment: cloud or your own server
 
-### ✅ Ease of Use
-- Intuitive Bootstrap UI
-- Excel import/export for familiar workflows
-- One-click report generation
-- Contextual help system
+### ✅ Control and compliance
+- Approval workflows with amount bands and delegation
+- Role-based access, account lockout, audit trail, security event monitoring
+- Per-company data isolation enforced in the database
 
-### ✅ Scalability & Performance
-- Handles businesses from 5 to 500+ employees
-- High-speed data processing
-- Automated backup systems
-- Multi-user concurrent access
+### ✅ Ease of use
+- Excel import and export everywhere
+- One-click reports, report builder for the rest
+- Telegram bot and portal for people who should not need a login to the back office
 
 ---
 
 ## 💰 Pricing Tiers
 
-### 🌟 STARTER PLAN
-**Perfect for Small Businesses (1-10 employees)**
+Tier names match the product licence model. **All prices are to be determined.**
 
-**ETB 2,500/month** *(~$45 USD)*
+### 🌟 STARTER
+**Small businesses · up to 3 users · up to 25 employees**
+**Price: To be determined**
+- Chart of Accounts, Journal Entries, VAT Portal
+- Amharic interface and Ethiopian calendar
+- Excel import/export, e-mail support
 
-#### Features Included:
-- ✅ Basic Dashboard & Reporting
-- ✅ VAT Portal (up to 100 transactions/month)
-- ✅ Payroll for up to 10 employees
-- ✅ Basic Chart of Accounts
-- ✅ Journal Entries (up to 200/month)
-- ✅ Income & Expense Tracking
-- ✅ Excel Import/Export
-- ✅ Email Support
+### 🚀 PROFESSIONAL
+**Growing companies · up to 15 users · up to 200 employees**
+**Price: To be determined**
+- Everything in Starter plus Income & Expense, Transactions, CPO, Payroll, Letters
+- Mobile Money, ERCA tax outputs, Report Builder
+- Priority e-mail and phone support
 
-#### Limitations:
-- Single company only
-- Basic reporting templates
-- Monthly data backup
-
----
-
-### 🚀 BUSINESS PLAN
-**Ideal for Growing Companies (11-50 employees)**
-
-**ETB 6,500/month** *(~$118 USD)*
-
-#### Everything in Starter Plan PLUS:
-- ✅ Advanced Dashboard with KPIs
-- ✅ Unlimited VAT transactions
-- ✅ Payroll for up to 50 employees
-- ✅ Advanced Chart of Accounts customization
-- ✅ Unlimited journal entries
-- ✅ Multi-branch support (up to 3 branches)
-- ✅ Custom report builder
-- ✅ Automated monthly IT expenses
-- ✅ Priority email & phone support
-- ✅ Weekly data backup
-
-#### Additional Features:
-- Employee self-service portal
-- Advanced payroll analytics
-- Multi-user access (up to 5 users)
-- API integration capabilities
+### 🏆 ENTERPRISE
+**Large organisations · unlimited users and employees**
+**Price: To be determined**
+- Everything in Professional plus Inventory, Procurement, Bid Tracker, Contracts, Projects, Machinery, HRM, LMS, Communication
+- Fixed Assets, Approval Engine, Portal, Webhooks & API Keys, Telegram, Documents
+- Manufacturing, Quality, Commercial, Security Operations, Bank Reconciliation
+- Multi-company, SIEM, Backup, on-premise deployment option, dedicated account manager, SLA
 
 ---
 
-### 🏆 ENTERPRISE PLAN
-**Designed for Large Organizations (50+ employees)**
-
-**ETB 15,000/month** *(~$272 USD)*
-
-#### Everything in Business Plan PLUS:
-- ✅ Unlimited employees
-- ✅ Full multi-company consolidation
-- ✅ Unlimited branches/locations
-- ✅ Advanced analytics & forecasting
-- ✅ Custom workflow automation
-- ✅ Role-based access control
-- ✅ White-label customization
-- ✅ Dedicated account manager
-- ✅ 24/7 phone support
-- ✅ Daily data backup + disaster recovery
-
-#### Enterprise Features:
-- API integration & custom development
-- On-premise deployment option
-- Advanced security features
-- Custom training sessions
-- Priority feature requests
-- SLA guarantees (99.9% uptime)
-
----
-
-## 🎁 Special Launch Offers
-
-### 🔥 Early Adopter Discount
-- **50% OFF first 3 months** for new customers
-- **Free data migration** from existing systems
-- **Complimentary training** for your team (2 sessions)
-
-### 🤝 Annual Payment Discount
-- **2 months FREE** when paying annually
-- **Priority support** upgrade
-- **Free system health checks** quarterly
-
-### 📈 Startup Special
-For businesses less than 2 years old:
-- **3 months FREE** trial período
-- **Dedicated startup support** specialist
-- **Growth plan** consultation included
+## 🎁 Commercial Offers *(to be confirmed with final pricing)*
+- Early-adopter discount for the first customers on each industry suite
+- Free data migration from Excel or a previous system
+- Annual payment discount
+- Complimentary training sessions for the core team
 
 ---
 
 ## 🛠️ Implementation & Support
 
 ### 📋 Implementation Process
-1. **Initial Consultation** (Week 1)
-2. **System Setup & Configuration** (Week 2)
-3. **Data Migration & Import** (Week 3)
-4. **User Training & Go-Live** (Week 4)
+1. **Discovery** — processes, chart of accounts, tax set-up, modules and tiers (week 1)
+2. **Set-up & configuration** — companies, users, roles, approval workflows, numbering (week 2)
+3. **Data migration** — Excel import of accounts, employees, items, vendors, opening balances (week 3)
+4. **Training & go-live** — role-based training, parallel run, go-live (week 4)
+Industry suites (manufacturing, quality, security operations) add 2–4 weeks for master data (BOMs, routings, sites, rosters).
 
 ### 🎓 Training & Support
-- **Comprehensive training** materials
-- **Video tutorials** in English
-- **Documentation** with Ethiopian examples
-- **Live training sessions** available
-- **Ongoing support** via multiple channels
-
-### 🔧 Technical Support
-- **Email Support**: All plans
-- **Phone Support**: Business & Enterprise
-- **Remote Screen Sharing**: Enterprise
-- **On-site Support**: Available (additional cost)
+- Role-based training in English or Amharic
+- Documentation per module with Ethiopian examples
+- E-mail, phone and remote support; on-site support available
+- Monitoring of the installation with uptime alerts (on-premise and cloud)
 
 ---
 
-## 📊 ROI & Business Benefits
-
-### 💰 Cost Savings
-- **Reduce accounting errors** by 90%
-- **Save 15+ hours/week** on manual processes
-- **Eliminate duplicate data entry**
-- **Reduce audit preparation time** by 70%
-
-### 📈 Business Growth
-- **Real-time financial visibility**
-- **Faster month-end closing** (3 days vs 2 weeks)
-- **Improved cash flow management**
-- **Better tax compliance** (avoid penalties)
-
-### ⚡ Efficiency Gains
-- **Automated VAT calculations**
-- **One-click payroll processing**
-- **Instant report generation**
-- **Excel integration** for familiar workflows
+## 📊 Business Benefits
+- **Compliance** — ERCA returns, gapless numbering and audit trail reduce the risk of penalties
+- **Speed** — payroll, VAT returns and bank reconciliation in minutes rather than days
+- **Visibility** — one dashboard across companies, branches, plants and sites
+- **Control** — approvals, credit limits, stock reservations and coverage checks enforce policy automatically
+- **Lower total cost** — one system, one support contract, no integration projects
 
 ---
 
-## 🏆 Customer Success Stories
-
-### "Transformed Our Finance Operations"
-*"DevOpsRain's accounting system revolutionized our business. VAT compliance is now automatic, and payroll takes minutes instead of days. Our accountant can now focus on strategy rather than data entry."*
-
-**- Almaz Tesfaye, CFO, Addis Manufacturing Ltd** *(50 employees)*
-
-### "Perfect for Multi-Branch Operations"
-*"Managing 8 branches across Ethiopia was a nightmare before. Now we have real-time visibility into every location's performance. The system paid for itself in 3 months through error reduction alone."*
-
-**- Bekele Mengistu, General Manager, Ethiopian Trading Corp** *(200+ employees)*
+## 🏆 Customer References
+*[To be added — reference customers and quotes to be confirmed with the customers before use.]*
 
 ---
 
 ## 🔒 Security & Compliance
 
 ### 🛡️ Data Security
-- **256-bit SSL encryption**
-- **Regular security audits**
-- **Role-based access control**
-- **Audit trail logging**
+- TLS encryption with automatically renewed certificates
+- Role-based access control and privilege levels
+- Account lockout, password policy and history
+- Audit trail, security event monitoring and alerts
+- Per-company data isolation at database level
+- Signed API and webhook traffic
+- Encrypted off-site backups
 
-### 📋 Compliance Standards
-- **Ethiopian VAT regulations**
-- **International accounting standards**
-- **Data protection compliance**
-- **Regular compliance updates**
+### 📋 Compliance
+- Ethiopian VAT and withholding regulations
+- ERCA invoice and receipt numbering rules
+- Ethiopian labour-proclamation overtime multipliers in payroll
+- IEC / Ethiopian Standard / ISO specifications in quality management
 
 ---
 
 ## 📞 Next Steps
 
-### 🎯 Ready to Transform Your Business?
-
 #### Option 1: Schedule a Demo
-**Free 30-minute demonstration**
-- See the system in action
-- Ask questions about your specific needs
-- Get customized recommendations
-- No obligation
+Free demonstration of the modules relevant to your business.
 
-#### Option 2: Start Free Trial
-**14-day full access trial**
-- Test all features
-- Import your data
-- Experience the difference
-- Dedicated support during trial
+#### Option 2: Pilot
+Run one module (for example VAT and ERCA outputs, or Security Operations) with your own data.
 
 #### Option 3: Custom Consultation
-**Tailored solution design**
-- Business process analysis
-- Custom feature requirements
-- Implementation planning
-- ROI projections
+Process analysis, module selection, implementation plan and tier recommendation.
 
 ---
 
 ## 📧 Contact DevOpsRain Technologies
 
-### 🏢 Head Office
-**Address**: [Your Address]
-**Phone**: [Your Phone Number]
-**Email**: info@devopsrain.com
+**Email**: info@devopsrain.com · **Sales**: sales@devopsrain.com · **Support**: support@devopsrain.com
 **Website**: www.devopsrain.com
-
-### 👨‍💼 Sales Team
-**Sales Director**: [Name]
-**Email**: sales@devopsrain.com
-**Direct Phone**: [Phone]
-
-### 🛠️ Technical Team
-**Technical Director**: [Name]
-**Email**: tech@devopsrain.com
-**Support**: support@devopsrain.com
-
----
-
-## 🌟 Why Choose DevOpsRain Technologies?
-
-### 🎯 Ethiopian Expertise
-- **Local team** understanding Ethiopian business
-- **5+ years** of Ethiopian market experience
-- **100+ successful** implementations
-- **Deep understanding** of local regulations
-
-### 🔧 Technical Excellence
-- **Modern technology** stack
-- **Scalable architecture**
-- **Continuous innovation**
-- **World-class security**
-
-### 🤝 Customer Success Focus
-- **Dedicated support** teams
-- **Continuous training** programs
-- **Regular feature** updates
-- **Long-term partnerships**
-
----
-
-*Transform your Ethiopian business today with our comprehensive accounting solution. Join hundreds of businesses already benefiting from modern, compliant, and efficient financial management.*
-
-**Contact us now for your free consultation!**
+**Address / Phone**: [to be completed]
 
 ---
 

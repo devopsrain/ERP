@@ -13,7 +13,8 @@ name: risk-sim
 services:
   risk-sim:
     build: .
-    image: risk-sim:1.0.0
+    # The tag is fixed; the real version is app/VERSION (see /api/v1/version).
+    image: risk-sim:latest
     container_name: risk-sim
     restart: unless-stopped
     ports:
@@ -52,7 +53,7 @@ services:
   #   docker compose run --rm correlation-job python -m app.daily_correlation
   correlation-job:
     build: .
-    image: risk-sim:1.0.0
+    image: risk-sim:latest
     container_name: risk-sim-correlation-job
     restart: unless-stopped
     command: ["python", "-m", "app.daily_correlation", "--loop"]
@@ -67,6 +68,10 @@ services:
       # detects this at import and relocates yfinance's tz cache there.
       HOME: "/tmp"
       XDG_CACHE_HOME: "/tmp/.cache"
+      # Optional Telegram alert for the paper-trading simulation. Set both in
+      # risk-sim/.env on the server (never in git); empty = no alert sent.
+      RISKSIM_TELEGRAM_BOT_TOKEN: "${RISKSIM_TELEGRAM_BOT_TOKEN:-}"
+      RISKSIM_TELEGRAM_CHAT_ID: "${RISKSIM_TELEGRAM_CHAT_ID:-}"
     # small job: one fetch + one corr() a day
     cpus: 1
     mem_limit: 1g

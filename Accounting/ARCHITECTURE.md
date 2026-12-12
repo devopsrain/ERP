@@ -1,203 +1,191 @@
 # Ethiopian Business Management System — Architecture Map
 
+**Release 2.4.0 · updated 2026-11-02** (previous revision described 2.0.0). Companion documents:
+`web/DB_DIAGRAM.md` (table-level schema), `web/CHANGELOG.md`, `MANUFACTURING_MODULE.md`, `QUALITY_MODULE.md`,
+`COMMERCIAL_MODULE.md`, `SECURITY_OPS_MODULE.md`, `BANK_RECONCILIATION_MODULE.md`, `PAYMENT_PROVIDERS.md`,
+`DELL_R430_FULL_DEPLOYMENT_GUIDE.md`, `monitoring/SETUP.md`, `nextcloud/SETUP.md`, `risk-sim/RUNBOOK.md`.
+
 ## High-Level Architecture
 
 ```
-┌────────────────────────────────────────────────────────────────────────────┐
-│                              CLIENTS                                       │
-│   Browser (Jinja2 SSR)  ·  Mobile App (REST API)  ·  3rd-Party Integrations│
-└──────────────┬────────────────────┬────────────────────────┬───────────────┘
-               │ :80/:443           │ :80/:443               │
-               ▼                    ▼                        ▼
-┌──────────────────────────────────────────────────────────────────────────┐
-│                         NGINX  (reverse proxy)                            │
-│   /* → web:8000 (SSR)    /api/* → api:8001 (JSON)    /nginx-health → 200  │
-│   TLS termination · gzip · 50MB upload limit · security headers           │
-└──────────┬──────────────────────────┬────────────────────────────────────┘
-           │                          │
-     ┌─────▼─────┐            ┌──────▼──────┐        ┌──────────────────┐
-     │  WEB APP  │            │  API APP    │        │  EVENT WORKER    │
-     │ uvicorn   │            │ uvicorn     │        │ Redis pub/sub    │
-     │ :8000     │            │ :8001       │        │ listener         │
-     │ 2 workers │            │ 2 workers   │        │                  │
-     └─────┬─────┘            └──────┬──────┘        └────────┬─────────┘
-           │                         │                        │
-           ├─────────────────────────┼────────────────────────┤
-           │                         │                        │
-     ┌─────▼─────────────────────────▼────────────────────────▼─────────┐
-     │                     SHARED  INFRASTRUCTURE                        │
-     │                                                                   │
-     │  ┌────────────────┐    ┌──────────────┐    ┌──────────────────┐  │
-     │  │  PostgreSQL 16 │    │   Redis 7    │    │  Local Storage   │  │
-     │  │  :5432         │    │   :6379      │    │  /app/web/data/  │  │
-     │  │  82 tables     │    │   256 MB LRU │    │  bid_docs/       │  │
-     │  │  RLS isolation │    │   cache +    │    │  letters/        │  │
-     │  │  per company   │    │   pub/sub +  │    │  uploads/        │  │
-     │  │                │    │   sessions   │    │  backups/        │  │
-     │  └────────────────┘    └──────────────┘    └──────────────────┘  │
-     └──────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│                                   CLIENTS                                          │
+│  Browser (Jinja2 SSR, EN/AM)  ·  Mobile app (REST /api/v2)  ·  Customer & supplier │
+│  portal (/portal)  ·  Telegram bot  ·  3rd-party systems (API keys + webhooks)     │
+└──────────────┬──────────────────────┬──────────────────────────┬───────────────────┘
+               │ :80 → 301 → :443     │ :443                      │ Tailscale funnel
+               ▼                      ▼                           ▼  (https, VPN-only LAN)
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│                          NGINX  (reverse proxy, TLS termination)                   │
+│   /api/*  → api_pool  (api:8001)      /*  → web_pool (web:8000)      /nginx-health │
+│   gzip · 50 MB upload limit · security headers · Let's Encrypt cert (certbot)      │
+└──────────┬─────────────────────────────┬───────────────────────────────────────────┘
+           │                             │
+     ┌─────▼─────┐               ┌───────▼─────┐        ┌──────────────────────────┐
+     │  WEB APP  │               │  API APP    │        │  EVENT WORKER            │
+     │ uvicorn   │               │ uvicorn     │        │ Redis pub/sub listener   │
+     │ :8000     │               │ :8001       │        │ (payroll → journal, SIEM,│
+     │ 2 workers │               │ 2 workers   │        │  backup log)             │
+     │ + APScheduler jobs        │             │        └────────────┬─────────────┘
+     └─────┬─────┘               └───────┬─────┘                     │
+           ├─────────────────────────────┼───────────────────────────┤
+     ┌─────▼─────────────────────────────▼───────────────────────────▼─────────────┐
+     │                          SHARED INFRASTRUCTURE                               │
+     │  ┌──────────────────┐  ┌──────────────┐  ┌────────────────────────────────┐  │
+     │  │ PostgreSQL 16    │  │ Redis 7      │  │ Document storage facade        │  │
+     │  │ :5432            │  │ :6379        │  │ web/document_storage.py        │  │
+     │  │ ~230 tables      │  │ 256 MB LRU   │  │  ├─ Nextcloud (WebDAV + OCS    │  │
+     │  │ RLS on 15 core   │  │ cache · pub/ │  │  │   share links) when         │  │
+     │  │ tables, app-level│  │ sub · session│  │  │   NEXTCLOUD_* is set        │  │
+     │  │ company_id on all│  │ store        │  │  └─ local disk fallback        │  │
+     │  │ others           │  │              │  │     /app/web/data/…            │  │
+     │  └──────────────────┘  └──────────────┘  └────────────────────────────────┘  │
+     └──────────────────────────────────────────────────────────────────────────────┘
+
+  SIDE STACKS (separate compose projects, no shared volumes or networks)
+  ┌───────────────────────────┐ ┌──────────────────────────┐ ┌──────────────────────┐
+  │ risk-sim/  :8080          │ │ nextcloud/               │ │ monitoring/  :3001   │
+  │ Monte-Carlo VaR API +     │ │ Nextcloud + its own DB;  │ │ Uptime Kuma; HTTP,   │
+  │ momentum screener job     │ │ EBMS talks WebDAV/OCS    │ │ TLS-expiry and push  │
+  │ (yfinance, daily 07:00 UTC)│ │ over HTTPS               │ │ heartbeat monitors   │
+  └───────────────────────────┘ └──────────────────────────┘ └──────────────────────┘
 ```
+
+Compose services in the main stack: `web`, `api`, `event-worker`, `nginx`, `redis`, `postgres`
+(volumes `app_data`, `redis_data`, `postgres_data`, `nginx_ssl`). Nginx binds `${HTTP_BIND_IP}:80` and
+`${HTTPS_BIND_IP}:443` so that it never collides with the Tailscale funnel listener on the host.
 
 ---
 
 ## Request Flow (Input → Processing → Output)
 
 ```
- REQUEST                    MIDDLEWARE CHAIN                       RESPONSE
- ───────                    ────────────────                       ────────
- Browser                                                          HTML page
- or API   ──►  Nginx  ──►  ┌─────────────────────────────┐  ──►  or JSON
- client                    │ 1. Session decode (cookie)   │
-                           │ 2. CSRF validation           │
-                           │ 3. Auth check (redirect/401) │
-                           │ 4. Company context (tenant)  │
-                           │ 5. Module license check      │
-                           │ 6. Rate limiting (SlowAPI)   │
-                           │ 7. Request logging (SIEM)    │
-                           │ 8. Route handler             │
-                           │    └─ Data Store ──► Postgres │
-                           │    └─ Cache ──► Redis         │
-                           │    └─ Events ──► Redis pubsub │
-                           │ 9. Sliding session refresh    │
-                           └─────────────────────────────┘
+ REQUEST                    MIDDLEWARE CHAIN                              RESPONSE
+ ───────                    ────────────────                              ────────
+ Browser                                                                 HTML page
+ or API   ──►  Nginx  ──►  ┌──────────────────────────────────────┐  ──►  (EN or AM,
+ client                    │ 1. Session decode (cookie)            │       G.C./E.C.
+                           │ 2. CSRF validation                    │       dates)
+                           │    (skipped: /portal/, /telegram/     │       or JSON
+                           │     webhook, /webhooks/inbound/,      │
+                           │     /i18n/)                           │
+                           │ 3. Auth check (redirect / 401)        │
+                           │    public: /portal/*, inbound hooks   │
+                           │ 4. Company context (tenant)           │
+                           │ 5. Module licence check (tier)        │
+                           │ 6. Rate limiting (SlowAPI)            │
+                           │ 7. Request logging (SIEM)             │
+                           │ 8. Language resolution (i18n.get_lang)│
+                           │ 9. Route handler                      │
+                           │    ├─ Data store ──► Postgres          │
+                           │    ├─ Cache ──► Redis                  │
+                           │    ├─ Events ──► Redis pub/sub         │
+                           │    ├─ approval_hooks.request_approval  │
+                           │    ├─ document_storage (Nextcloud/disk)│
+                           │    └─ webhook_data_store.emit(event)   │
+                           │ 10. Sliding session refresh           │
+                           └──────────────────────────────────────┘
 ```
 
 ---
 
-## Module Map (29 Routers → 30 Data Stores → 82 Tables)
+## Module Map (45 routers · 37 data stores · 228 documented tables)
+
+Each module follows the same pattern: `<mod>_data_store.py` (schema + queries, module-level
+`ensure_schema()`), `<mod>_routes.py` (`APIRouter` with a prefix), optional `<mod>_jobs.py`
+(`register_jobs(scheduler)`). `web/app.py` registers routers through `_reg(module, label)`, calls every
+store's `ensure_schema()` lazily and wires the jobs, so a missing or broken optional module can never
+stop the application from starting.
 
 ```
-┌───────────────────────────────────────────────────────────────────────────┐
-│                         APPLICATION MODULES                               │
-├───────────────────┬───────────────────────┬───────────────────────────────┤
-│ ACCOUNTING &      │ OPERATIONS &          │ COLLABORATION &               │
-│ FINANCE           │ ASSETS                │ ADMINISTRATION                │
-│                   │                       │                               │
-│ /accounts (1)     │ /payroll (3)          │ /comm (5)                     │
-│ /journal (2)      │ /inventory (7)        │ /project (4)                  │
-│ /income-expense(2)│ /cpo (2)              │ /procurement (8)              │
-│ /transactions (3) │ /bid (2)              │ /ems (4)                      │
-│ /vat (3)          │ /machinery (7)        │ /letters (json files)         │
-│ /finance-mgmt (6) │ /lms (9)             │ /siem (2)                     │
-│ /forecast (0*)    │ /hrm (5)             │ /auth (5)                     │
-│                   │                       │ /company (3)                  │
-│                   │                       │ /provider (3)                 │
-│                   │                       │ /backup (1)                   │
-│                   │                       │ /version (1)                  │
-│ (n) = DB tables   │                       │ /notifications (1)            │
-│ * forecast = reads│                       │ /audit (1)                    │
-│   from other      │                       │                               │
-│   modules         │                       │                               │
-└───────────────────┴───────────────────────┴───────────────────────────────┘
+┌──────────────────────────┬──────────────────────────┬──────────────────────────┬─────────────────────────┐
+│ ACCOUNTING & TAX         │ PEOPLE                   │ OPERATIONS & ASSETS      │ INDUSTRY SUITES (2.3/2.4)│
+│                          │                          │                          │                         │
+│ /accounts   chart (1)    │ /payroll  Ethiopian tax, │ /inventory (7)           │ /manufacturing (32)     │
+│ /journal    double entry │   pension, payslips (6)  │ /procurement vendors,    │   plants, BOM, routings,│
+│             (2)          │ /hrm leave, reviews,     │   PR→PO→GRN→invoice,     │   MO lifecycle, shop    │
+│ /income-expense (2)      │   grievances, KPIs (10)  │   tenders (9)            │   floor, costing, KPIs  │
+│ /transactions import &   │ /lms courses, quizzes,   │ /assets fixed assets &   │ /quality (17)           │
+│   flagging (3)           │   certificates (9)       │   depreciation (5)       │   inspections, COA,     │
+│ /vat 15 % VAT (3)        │ /comm chat channels (5)  │ /machinery fleet (7)     │   calibration, CAPA,    │
+│ /erca VAT return,        │ /letters e-signatures    │ /bid tracker + results   │   NCR, audits, SPC      │
+│   withholding, gapless   │   (json files)           │   (3)                    │ /commercial (31)        │
+│   numbering (6)          │ /secops guards, sites,   │ /cpo (2)                 │   proforma→SO→MO→DI→    │
+│ /payments mobile money   │   rosters, attendance,   │ /contract uploads (2)    │   dispatch→invoice      │
+│   Telebirr/CBE Birr/     │   kit, incidents,        │ /project WBS, tasks,     │ /secops (15)            │
+│   M-Pesa (5)             │   payroll feed (15)      │   site reports (6)       │   manned guarding ops   │
+│ /bank reconciliation (6) │                          │ /ems venues, bookings (7)│                         │
+│ /finance-mgmt GL, AR/AP, │                          │ /stakeholder shares,     │                         │
+│   budgets, cost centres  │                          │   dividends (4)          │                         │
+│   (9)                    │                          │                          │                         │
+│ /forecast (reads others) │                          │                          │                         │
+├──────────────────────────┴──────────────────────────┴──────────────────────────┴─────────────────────────┤
+│ PLATFORM & ADMINISTRATION                                                                                 │
+│ /auth (users, tokens, lockout) · /company multi-company portal · /provider tenant & licence admin        │
+│ /approvals approval engine (5) · /reports report builder (3) · /webhooks + API keys (5)                  │
+│ /portal customer & supplier portal (8) · /telegram bot (5) · /documents Nextcloud browser (4)            │
+│ /i18n language switch · /siem (2) · /backup · /version · /overview · /sales marketing site               │
+│ /api/v1 REST · /api/v2 mobile · /metrics · seamless UX (search, notifications, health)                   │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ (n) = tables created by the module's data store.  Core tables (users, tenants, VAT, journal, inventory …)
+ are created by aws-deployment/init_db.sql and documented in web/DB_DIAGRAM.md §1–17.
 ```
+
+### Cross-module integration points
+
+| From | To | Mechanism |
+|------|----|-----------|
+| Commercial sales order (approved) | Manufacturing production order | `manufacturing_data_store.create_order_from_sales_order` after the SO approval handler fires |
+| Manufacturing consumption / output | Journal entries | GL postings from material issue and finished-goods transfer |
+| Quality raw-material inspection | Manufacturing material issue | `latest_rm_result` blocks issue of rejected lots |
+| Commercial invoice | VAT income + ERCA e-invoice | invoice posting writes `vat_income` and allocates a gapless ERCA number |
+| Security Ops attendance | Payroll | monthly payroll feed (hours, night allowance, overtime) exported in the payroll import layout |
+| Security Ops kit issue | Inventory | movement posted when the kit item is linked to an inventory item |
+| Bank reconciliation adjustments | Journal entries | bank charges / interest posted to the mapped GL account |
+| Fixed assets depreciation run | Journal entries | monthly job on day 1 at 02:00 |
+| Mobile money payments | VAT income / expenses | reconciliation suggestions with match scores |
+| Any entity (PR, leave, CAPA, SO, MO, RM plan) | Approval engine | `approval_hooks.request_approval(...)`; `register_on_decided` handlers sync the entity status |
+| Any approval decision, payment, invoice … | External systems | `webhook_data_store` signed outbound deliveries with retry / back-off |
+| Contracts, quality, secops attachments | Document storage | `document_storage` facade (Nextcloud or local disk) |
 
 ---
 
-## Database Schema — 82 Tables by Domain
+## Background Jobs (APScheduler in the web process)
 
-### Core & Auth (8 tables)
-| Table | Key Columns | Input | Output |
-|-------|-------------|-------|--------|
-| `users` | id, username, password_hash, role, privilege_level, company_id | Registration, admin create | Login, session, API auth |
-| `login_history` | user_id, ip, user_agent, success, timestamp | Every login attempt | SIEM dashboard, audit |
-| `api_tokens` | token_hash, user_id, scopes, expires_at | Token generation UI | Bearer auth validation |
-| `refresh_tokens` | token, user_id, expires_at, revoked | JWT login | Token rotation |
-| `password_reset_tokens` | token, user_id, expires_at | Forgot-password form | Email link validation |
-| `tenants` | company_id, name, subscription_plan, is_active | Company creation | Tenant resolution |
-| `licenses` | company_id, module, tier, expires_at | Provider admin | Module gating |
-| `license_audit` | company_id, action, changed_by, timestamp | Tier changes | Audit trail |
+| Module | Schedule | Job |
+|--------|----------|-----|
+| approvals | interval | escalation reminders for overdue steps |
+| fixed_assets | day 1, 02:00 | idempotent monthly depreciation run + GL posting |
+| webhooks | interval | retry pending deliveries; prune old logs |
+| payments | interval / daily | process provider notifications; auto-match against VAT records |
+| reports | every few minutes | run due report schedules and e-mail the output |
+| telegram | 07:30 daily + interval | digest to subscribers; outbox retry |
+| manufacturing | 06:00 daily, Mon 05:30 | daily KPIs per plant; past-due order flags |
+| quality | daily | calibration due / CAPA overdue reminders |
+| commercial | 06:30 daily, day 1 06:30 | credit-limit check; monthly forecast roll |
+| secops | 06:00 daily, day 1 06:30 | no-show marking and expiring licences; monthly payroll feed |
+| backup | configurable | database + uploads backup (`deploy/backup.sh` also pings Uptime Kuma) |
 
-### Accounting & Finance (18 tables)
-| Table | Key Columns | Input | Output |
-|-------|-------------|-------|--------|
-| `chart_of_accounts` | code, name, type, sub_type, company_id | Manual entry / import | Journal posting, reports |
-| `journal_entries` | entry_id, date, reference, status, company_id | Manual / payroll event | Trial balance, ledger |
-| `journal_entry_lines` | entry_id, account_code, debit, credit | Part of journal entry | Financial statements |
-| `transactions` | id, date, description, amount, account, flagged | Excel import / manual | Transaction list, flagging |
-| `flagged_accounts` | account_name, reason, company_id | Flagging rules | Review dashboard |
-| `transaction_import_history` | filename, rows, status, timestamp | Excel upload | Import log |
-| `income_records` | id, date, source, amount, company_id | Form entry | Income reports |
-| `expense_records` | id, date, category, amount, company_id | Form entry | Expense reports |
-| `vat_income` | id, tin, amount, vat_amount, date, company_id | VAT data entry | VAT summary |
-| `vat_expenses` | id, tin, amount, vat_amount, date, company_id | VAT data entry | VAT summary |
-| `vat_capital` | id, description, amount, date, company_id | VAT data entry | Capital report |
-| `fin_gl_entries` | id, account, debit, credit, date, company_id | Finance module | GL reports |
-| `fin_ar_ap` | id, type, party, amount, due_date, company_id | Invoice / bill entry | AR/AP aging |
-| `fin_assets` | id, name, cost, depreciation, company_id | Asset registration | Asset register |
-| `fin_budgets` | id, department, period, amount, company_id | Budget planning | Budget vs actuals |
-| `fin_shareholders` | id, name, shares, company_id | Shareholder entry | Dividend calculation |
-| `fin_dividends` | id, shareholder_id, amount, date, company_id | Dividend declaration | Payout reports |
-| `cpo_records` | id, name, date, amount, bid_name, is_returned | Excel import / manual | CPO list, dashboard |
+---
 
-### HR, Payroll & Learning (20 tables)
-| Table | Key Columns | Input | Output |
-|-------|-------------|-------|--------|
-| `employees` | employee_id, name, salary, tin, department, company_id | Add form / Excel import | Payroll calc, reports |
-| `payroll_data` | employee_id, month, year, gross, tax, net, company_id | Payroll run | Payslips, bank file |
-| `allowance_definitions` | id, name, type, amount/percent, company_id | Allowance config | Payroll calculation |
-| `deduction_definitions` | id, name, type, amount/percent, company_id | Deduction config | Payroll calculation |
-| `hrm_payroll_runs` | id, month, year, status, total, company_id | HRM payroll run | Payroll history |
-| `hrm_leave_requests` | id, employee_id, type, start, end, status | Employee request | Leave calendar |
-| `hrm_training_records` | id, employee_id, course, status, company_id | Training assignment | Training report |
-| `hrm_performance_reviews` | id, employee_id, reviewer, score, period | Review submission | Performance dashboard |
-| `hrm_grievances` | id, employee_id, subject, status, company_id | Grievance filing | Grievance tracker |
-| `lms_courses` | id, title, category, duration, company_id | Course creation | Course catalog |
-| `lms_learning_paths` | id, title, course_ids, company_id | Path creation | Learning roadmaps |
-| `lms_enrollments` | id, user_id, course_id, progress, status | Auto-assign / manual | Progress tracking |
-| `lms_certificates` | id, user_id, course_id, issued_at | Course completion | Certificate view |
-| `lms_quizzes` | id, course_id, questions_json | Quiz creation | Quiz delivery |
-| `lms_quiz_attempts` | id, user_id, quiz_id, score, passed | Quiz submission | Score reports |
-| `lms_resources` | id, course_id, type, url, title | Resource upload | Course materials |
-| `lms_gamification` | user_id, points, badges_json, level | Activity triggers | Leaderboard |
-| `lms_skill_matrix` | user_id, skill, proficiency, company_id | Assessment | Skill gap analysis |
+## Database Schema
 
-### Operations (22 tables)
-| Table | Key Columns | Input | Output |
-|-------|-------------|-------|--------|
-| `inventory_items` | id, sku, name, quantity, unit_cost, category_id | Add form / import | Stock list, valuation |
-| `inventory_categories` | id, name, company_id | Category setup | Item classification |
-| `inventory_movements` | id, item_id, type, quantity, date | Stock in/out | Movement report |
-| `inventory_allocations` | id, item_id, department, quantity | Allocation request | Allocation report |
-| `inventory_maintenance` | id, item_id, type, date, cost | Maintenance log | Maintenance schedule |
-| `inventory_requisitions` | id, item_id, quantity, status, requester | Requisition form | Approval workflow |
-| `inventory_import_history` | id, filename, rows, status | Excel upload | Import log |
-| `bid_records` | id, title, client, amount, status, deadline | Bid form entry | Bid pipeline |
-| `bid_documents_meta` | id, bid_id, filename, storage_path, size | File upload | Document viewer |
-| `machinery_assets` | id, name, type, serial, site_id, status | Asset registration | Fleet dashboard |
-| `machinery_sites` | id, name, location, company_id | Site setup | Site management |
-| `machinery_transfers` | id, asset_id, from_site, to_site, date | Transfer request | Transfer history |
-| `machinery_maintenance` | id, asset_id, type, date, cost, status | Work order entry | Maintenance schedule |
-| `machinery_shift_logs` | id, asset_id, operator, hours, date | Shift logging | Utilization report |
-| `machinery_fuel_logs` | id, asset_id, liters, cost, date | Fuel entry | Fuel consumption |
-| `machinery_certifications` | id, asset_id, cert_type, expiry | Cert registration | Expiry alerts |
-| `proc_vendors` | id, name, tin, category, status, company_id | Vendor registration | Vendor directory |
-| `proc_purchase_requisitions` | id, requester, department, status | PR form | Approval workflow |
-| `proc_purchase_orders` | id, vendor_id, total, status, company_id | PO creation | PO tracking |
-| `proc_po_lines` | id, po_id, item, quantity, unit_price | PO line items | PO detail |
-| `proc_grn` | id, po_id, received_date, inspector | Goods receipt | GRN report |
-| `proc_invoices` | id, vendor_id, po_id, amount, status | Invoice entry | AP aging |
+The schema is documented table by table in `web/DB_DIAGRAM.md`. Summary by origin:
 
-### Collaboration & Admin (18 tables)
-| Table | Key Columns | Input | Output |
-|-------|-------------|-------|--------|
-| `comm_channels` | id, company_id, name, type, created_by | Channel creation | Channel list |
-| `comm_messages` | id, channel_id, sender, content, parent_id | Message post | Chat thread |
-| `comm_reactions` | id, message_id, user_id, emoji | Emoji reaction | Reaction display |
-| `comm_user_status` | user_id, status_text, dnd_enabled | Status update | Presence indicator |
-| `comm_file_metadata` | id, message_id, filename, storage_path | File attachment | File download |
-| `pm_projects` | id, name, client, budget, status, company_id | Project creation | Project dashboard |
-| `pm_wbs_elements` | id, project_id, code, name, parent_id | WBS setup | WBS tree |
-| `pm_tasks` | id, project_id, wbs_id, assignee, status | Task creation | Kanban / Gantt |
-| `pm_site_reports` | id, project_id, date, weather, progress | Daily report | Site log |
-| `ems_venues` | id, name, capacity, location, company_id | Venue setup | Venue list |
-| `ems_bookings` | id, venue_id, event_name, date, status | Booking form | Booking calendar |
-| `ems_service_items` | id, name, unit_price, category | Service catalog | Booking add-ons |
-| `ems_booking_services` | booking_id, service_id, quantity, total | Service selection | Invoice lines |
-| `siem_events` | id, event_type, severity, source, company_id | Auto-logged | Security dashboard |
-| `siem_alerts` | id, event_id, severity, acknowledged | Alert rules | Alert feed, CSV export |
-| `audit_trail` | id, user_id, action, entity, timestamp | Auto-logged | Compliance audit |
-| `notifications` | id, user_id, title, message, read, company_id | System events | Bell icon feed |
-| `sales_contacts` | id, name, email, message, timestamp | Contact form | Lead management |
+| Origin | Tables | Isolation |
+|--------|--------|-----------|
+| Core incl. payroll, HRM, finance, machinery, LMS (`DB_DIAGRAM.md` §1–17) | 47 | PostgreSQL RLS on 15 tables, `company_id` filters on the rest |
+| Communication / Projects / Procurement / EMS / Contracts / Stakeholders (2.0, `DB_DIAGRAM.md` §18–22) | 33 | application-level `company_id` |
+| Release 2.2 (approvals, fixed assets, webhooks, payments, ERCA, reports, portal, Telegram, documents) | 46 | application-level `company_id` |
+| Release 2.3 (manufacturing, quality incl. 6 generated inspection tables, commercial) + `bid_results` | 81 | application-level `company_id` |
+| Release 2.4 (security operations, bank reconciliation) | 21 | application-level `company_id` |
+
+Every parent table added since 2.2 carries `company_id TEXT NOT NULL DEFAULT 'default'`; line and log tables
+(order lines, approval steps, chat messages, Telegram outbox …) inherit tenancy through their parent row. All of
+them are created with `CREATE TABLE IF NOT EXISTS` by the store's `ensure_schema()` at start-up, so upgrades need
+no manual migration.
+Gapless business numbers (ERCA invoices, MO, incidents, sales documents) come from per-module `*_sequences`
+tables updated inside the writing transaction.
 
 ---
 
@@ -218,17 +206,34 @@
             └────────────────┬────────────────┘
                              │
             ┌────────────────▼────────────────┐
-            │ LAYER 2: Module License Check    │
-            │ Starter / Professional / Enterprise
-            │ Blocks unlicensed module access  │
+            │ LAYER 2: Module Licence Check    │
+            │ Starter / Professional /         │
+            │ Enterprise tiers gate modules    │
             └────────────────┬────────────────┘
                              │
             ┌────────────────▼────────────────┐
-            │ LAYER 3: PostgreSQL RLS          │
-            │ SET LOCAL app.current_company_id │
-            │ WHERE company_id = current_setting()
-            │ Applied to 18 core tables        │
+            │ LAYER 3: Data access             │
+            │ Core tables: PostgreSQL RLS      │
+            │   SET LOCAL app.current_company_id
+            │ Module tables: every query is    │
+            │   scoped by company_id in the    │
+            │   data store                     │
             └─────────────────────────────────┘
+```
+
+Portal users (`portal_users`) are a separate principal type with their own session cookie, CSRF token and
+rate limiter; they never obtain a staff session.
+
+---
+
+## Localisation (release 2.2)
+
+```
+web/i18n.py            _() Jinja global, get_lang(), |et_date, |dual_date, Ge'ez numerals
+web/i18n_catalogue_*.py  per-area Amharic catalogues auto-merged at import (explicit core entries win)
+web/ethiopian_calendar.py  JDN conversion, fiscal year Hamle 1 – Sene 30
+static/js/ethiopian-calendar.js  E.C. badge + picker under every <input type="date">
+/i18n/set/{lang}       language switch (session + cookie); Noto Sans Ethiopic loaded when Amharic is active
 ```
 
 ---
@@ -243,52 +248,50 @@ User clicks "Run Payroll"
 POST /payroll/run (month, year)
     │
     ├──► Read: employees (filtered by company_id)
-    ├──► Read: allowance_definitions
-    ├──► Read: deduction_definitions
-    ├──► Calculate: Ethiopian tax brackets, pension 7%/11%
+    ├──► Read: allowance_definitions, deduction_definitions
+    ├──► Read: secops_payroll_feed (optional — hours, night allowance, overtime for guards)
+    ├──► Calculate: Ethiopian tax brackets, pension 7 % / 11 %
     │
     ├──► Write: payroll_data (one row per employee)
     ├──► Event: payroll.completed → Redis pub/sub
-    │       │
     │       ├──► Handler: auto-post journal_entries + journal_entry_lines
-    │       ├──► Handler: log siem_events (payroll completion)
-    │       └──► Handler: trigger backup_log entry
+    │       ├──► Handler: log siem_events
+    │       └──► Handler: backup_log entry
     │
-    └──► Output: payroll summary page + downloadable payslips
+    └──► Output: payroll summary page + payslips (PDF / Excel)
 ```
 
-### Transaction Import
+### Sales order to delivery (release 2.3)
 ```
-User uploads Excel file
-    │
-    ▼
-POST /transactions/import
-    │
-    ├──► Parse: openpyxl / pandas reads .xlsx
-    ├──► Validate: required columns, data types
-    ├──► Write: transactions (bulk upsert)
-    ├──► Write: transaction_import_history (log)
-    ├──► Invalidate: Redis cache (transactions:{company_id})
-    │
-    └──► Output: import result summary (success/error counts)
+Proforma ──► Sales order ──► approval engine (3 designated approvers)
+                                  │ on approve: commercial handler
+                                  ▼
+                       Manufacturing order request ──► Production order (MO-YYYY-NNNNNN)
+                                  │   plan → release → confirm (shop-floor logs) → close
+                                  ▼
+                       Finished goods → store ──► Delivery instruction ──► Dispatch
+                                  ▼
+                       Invoice ──► vat_income + ERCA number + optional webhook ──► Receipts
 ```
 
-### Bid Document Upload
+### Document upload (contracts, quality, security operations)
 ```
-User uploads document to bid
+POST /contract/{id}/upload
     │
-    ▼
-POST /bid/upload/{bid_id}
+    ├──► document_storage.store(module="contract", file)
+    │       ├── NEXTCLOUD_* set:  WebDAV PUT → Nextcloud, OCS share link, metadata row
+    │       └── otherwise:        web/data/<module>/<id>/<file>, metadata row
     │
-    ├──► If S3_BUCKET set:
-    │       └──► boto3 → S3 put_object (bid_docs/{bid_id}/{filename})
-    │       └──► Write: bid_documents_meta (storage_path = s3://...)
+    └──► Inline preview / download via /contract/{id}/file/{doc_id}
+```
+
+### Inbound mobile-money notification
+```
+POST /webhooks/inbound/{provider}   (public, signature-verified, CSRF exempt)
     │
-    ├──► If no S3:
-    │       └──► Save to: web/data/bid_docs/{bid_id}/{filename}
-    │       └──► Write: bid_documents_meta (storage_path = local path)
-    │
-    └──► Output: redirect to bid detail page
+    ├──► webhook_inbound_log (raw payload, verification result)
+    ├──► payments.process_inbound → payments row (idempotent on provider reference)
+    └──► nightly auto-match job → suggestions against vat_income / vat_expenses
 ```
 
 ---
@@ -319,20 +322,44 @@ POST /bid/upload/{bid_id}
 ## Auth & Security
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                  SECURITY LAYERS                     │
-├─────────────────────────────────────────────────────┤
-│ 1. TLS termination (Nginx)                          │
-│ 2. Rate limiting (SlowAPI)                          │
-│ 3. CSRF token validation (session + hidden field)   │
-│ 4. Session auth (bcrypt passwords, 30min timeout)   │
-│ 5. Bearer token auth (SHA-256 hashed API keys)      │
-│ 6. Privilege levels (10=viewer → 99=super_admin)    │
-│ 7. Account lockout (5 failures → 30min lock)        │
-│ 8. Row-Level Security (Postgres per-company)        │
-│ 9. SIEM audit logging (all security events)         │
-│ 10. Security headers (CSP, HSTS, X-Frame-Options)   │
-│ 11. Request size limit (25MB default)               │
-│ 12. Password policy (12+ chars, complexity rules)   │
-└─────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────┐
+│                      SECURITY LAYERS                           │
+├───────────────────────────────────────────────────────────────┤
+│ 1. Network: server reachable only on the LAN and through the  │
+│    Tailscale VPN / funnel; nginx bound to the LAN IP           │
+│ 2. TLS termination (nginx, Let's Encrypt, auto-renew)         │
+│ 3. Rate limiting (SlowAPI); separate limiter for the portal   │
+│ 4. CSRF token validation (session + hidden field)             │
+│ 5. Session auth (bcrypt passwords, 30 min sliding timeout)    │
+│ 6. Bearer token auth (SHA-256 hashed API tokens / API keys    │
+│    with scopes, per tenant)                                   │
+│ 7. Signed webhooks (HMAC) in and out; SSRF guard on outbound  │
+│ 8. Privilege levels (10 = viewer → 99 = super_admin)          │
+│ 9. Account lockout (5 failures → 30 min lock)                 │
+│ 10. Row-Level Security on core tables + company_id scoping    │
+│ 11. SIEM audit logging; portal_audit; document_audit          │
+│ 12. Security headers (CSP, HSTS, X-Frame-Options)             │
+│ 13. Request size limit (25 MB default, 50 MB at nginx)        │
+│ 14. Password policy (12+ chars, complexity, history)          │
+│ 15. No built-in demo accounts: the first super-admin is       │
+│    created from DEFAULT_ADMIN_* env vars (or a random         │
+│    password logged once) and the variables are then removed   │
+│ 16. Tamper-evident hash chain on ERCA invoice numbering       │
+└───────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Deployment Topology (reference installation)
+
+```
+Dell PowerEdge R430 · Ubuntu · Docker Compose
+  /opt/ebms/Accounting        main stack (deploy/update.sh: git pull → migrate gate → rebuild)
+  /opt/ebms/Accounting/risk-sim   side stack :8080 (deploy/update-risksim.sh)
+  /opt/ebms/Accounting/nextcloud  side stack (deploy/update-nextcloud.sh)
+  /opt/ebms/Accounting/monitoring Uptime Kuma :3001 (deploy/update-monitoring.sh)
+  deploy/fix-https.sh          pins nginx to the LAN IP, re-points the Tailscale funnel, renews the cert
+  deploy/backup.sh             nightly dump + uploads → S3-compatible bucket, heartbeat to Uptime Kuma
+Access: LAN https://<lan-ip>, public name via Tailscale funnel; the server is never exposed directly.
+Secrets live only in .env / override files on the server, never in git.
 ```

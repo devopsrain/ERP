@@ -12,36 +12,96 @@ from db import get_cursor, get_conn
 
 logger = logging.getLogger(__name__)
 
-#  Subscription Tiers 
+#  Subscription Tiers
+# Monthly list prices in ETB (set 2026-11-13: ten times the original 0 / 2,500 /
+# 7,500).  Templates show price_label when price_monthly_etb is None or 0, so a
+# tier can go back to "To be determined" by setting the price to None.  The
+# public sales page (templates/sales/index.html) repeats these figures and must
+# be changed together with this table.  The module lists
+# are the single source of truth for what each tier may open — see
+# PATH_TO_MODULE below for how URL prefixes map onto module keys.
+_STARTER_MODULES = ['auth', 'accounts', 'journal', 'vat', 'i18n']
+_PROFESSIONAL_MODULES = _STARTER_MODULES + [
+    'income_expense', 'transactions', 'cpo', 'employees', 'payroll', 'letters',
+    'payments', 'erca', 'reports',
+]
+_ENTERPRISE_MODULES = _PROFESSIONAL_MODULES + [
+    # operations & assets
+    'inventory', 'procurement', 'bid', 'contracts', 'machinery', 'projects',
+    'ems', 'stakeholders', 'fixed_assets',
+    # people & collaboration
+    'hrm', 'lms', 'communication', 'overview', 'forecast', 'finance',
+    # platform
+    'approvals', 'webhooks', 'portal', 'telegram', 'documents',
+    'siem', 'backup', 'version', 'multicompany',
+    # industry suites
+    'manufacturing', 'quality', 'commercial', 'secops', 'bank',
+]
+
 SUBSCRIPTION_TIERS = {
     'starter': {
         'display_name': 'Starter',
         'max_users': 3,
         'max_employees': 25,
         'price_monthly_etb': 0,
-        'modules': ['auth', 'accounts', 'journal', 'vat'],
-        'description': 'Core accounting  Chart of Accounts, Journal Entries, VAT',
+        'price_label': 'Free',
+        'modules': list(_STARTER_MODULES),
+        'description': 'Core accounting: Chart of Accounts, Journal Entries, VAT, Amharic / Ethiopian calendar',
     },
     'professional': {
         'display_name': 'Professional',
         'max_users': 15,
         'max_employees': 200,
-        'price_monthly_etb': 2500,
-        'modules': ['auth', 'accounts', 'journal', 'vat', 'income_expense',
-                    'transactions', 'cpo', 'employees', 'payroll'],
-        'description': 'Full financial suite  adds Income/Expense, Transactions, CPO, Payroll',
+        'price_monthly_etb': 25_000,
+        'price_label': '25,000 ETB',
+        'modules': list(_PROFESSIONAL_MODULES),
+        'description': 'Full financial suite: adds Income/Expense, Transactions, CPO, Payroll, Letters, '
+                       'Mobile Money, ERCA tax outputs, Report Builder',
     },
     'enterprise': {
         'display_name': 'Enterprise',
         'max_users': 999999,
         'max_employees': 999999,
-        'price_monthly_etb': 7500,
-        'modules': ['auth', 'accounts', 'journal', 'vat', 'income_expense',
-                    'transactions', 'cpo', 'employees', 'payroll', 'inventory',
-                    'bid', 'siem', 'backup', 'version', 'multicompany'],
-        'description': 'Everything  adds Inventory, Bid Tracker, SIEM, Backup, Version Control',
+        'price_monthly_etb': 75_000,
+        'price_label': '75,000 ETB',
+        'modules': list(_ENTERPRISE_MODULES),
+        'description': 'Everything: operations suite, platform (approvals, portal, integrations), '
+                       'Manufacturing, Quality, Commercial, Security Operations, Bank Reconciliation',
     },
 }
+
+# URL prefix -> module key used in SUBSCRIPTION_TIERS / licenses.module_name.
+# Checked by module_license_middleware in app.py.  Longest prefix wins, so
+# public sub-paths (/portal/, /webhooks/inbound/, /telegram/webhook) are
+# listed explicitly as None (= never gated) before their gated parents.
+PATH_TO_MODULE: Dict[str, Optional[str]] = {
+    '/accounts/': 'accounts', '/journal/': 'journal', '/vat/': 'vat',
+    '/income-expense/': 'income_expense', '/transactions/': 'transactions',
+    '/cpo/': 'cpo', '/payroll/': 'payroll', '/letters/': 'letters',
+    '/payments/': 'payments', '/erca/': 'erca', '/reports/': 'reports',
+    '/inventory/': 'inventory', '/procurement/': 'procurement', '/bid/': 'bid',
+    '/contract/': 'contracts', '/machinery/': 'machinery', '/project/': 'projects',
+    '/ems/': 'ems', '/stakeholder/': 'stakeholders', '/assets/': 'fixed_assets',
+    '/hrm/': 'hrm', '/lms/': 'lms', '/comm/': 'communication',
+    '/overview/': 'overview', '/forecast/': 'forecast',
+    '/approvals/': 'approvals',
+    '/webhooks/inbound/': None, '/webhooks/': 'webhooks',
+    '/portal/admin': 'portal', '/portal/': None,
+    '/telegram/webhook': None, '/telegram/': 'telegram',
+    '/documents/': 'documents',
+    '/siem/': 'siem', '/backup/': 'backup', '/version/': 'version',
+    '/manufacturing/': 'manufacturing', '/quality/': 'quality',
+    '/commercial/': 'commercial', '/secops/': 'secops', '/bank/': 'bank',
+}
+
+
+def module_for_path(path: str) -> Optional[str]:
+    """Return the licence module key for a request path, or None when the path is not gated."""
+    best = None
+    for prefix, module in PATH_TO_MODULE.items():
+        if path.startswith(prefix) and (best is None or len(prefix) > len(best)):
+            best = prefix
+    return PATH_TO_MODULE[best] if best else None
 
 BLUEPRINT_TO_MODULE: Dict[str, str] = {
     'auth': 'auth', 'accounts_bp': 'accounts', 'chart_of_accounts': 'accounts',
@@ -56,7 +116,7 @@ BLUEPRINT_TO_MODULE: Dict[str, str] = {
     'multicompany': 'multicompany',
 }
 
-ALWAYS_ALLOWED_MODULES = frozenset({'auth', 'static'})
+ALWAYS_ALLOWED_MODULES = frozenset({'auth', 'static', 'i18n'})
 
 
 class TenantDataStore:
@@ -269,6 +329,11 @@ class TenantDataStore:
             return []
 
     def is_module_licensed(self, company_id: str, module_name: str) -> bool:
+        """A module is licensed when an explicit licence row exists OR the
+        tenant's subscription tier includes it.  The tier fallback means
+        modules added in later releases are available to existing tenants
+        without re-provisioning the licenses table (which only holds the
+        module list that existed when the tenant was created)."""
         if module_name in ALWAYS_ALLOWED_MODULES:
             return True
         try:
@@ -278,7 +343,17 @@ class TenantDataStore:
                     "AND is_enabled=TRUE",
                     (company_id, module_name)
                 )
-                return cur.fetchone() is not None
+                if cur.fetchone() is not None:
+                    return True
+                cur.execute(
+                    "SELECT subscription_tier FROM tenants WHERE company_id=%s",
+                    (company_id,)
+                )
+                row = cur.fetchone()
+            tier_key = (row['subscription_tier'] if row and 'subscription_tier' in row.keys()
+                        else (row[0] if row else None))
+            tier = SUBSCRIPTION_TIERS.get(tier_key or '')
+            return bool(tier and module_name in tier['modules'])
         except Exception as e:
             logger.error("is_module_licensed failed: %s", e)
             return False

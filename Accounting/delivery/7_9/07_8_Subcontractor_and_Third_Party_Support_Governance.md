@@ -36,7 +36,7 @@ The prime bidder remains fully accountable for end-to-end service delivery, incl
 - Verified backup resources for critical competencies
 
 ## 7. Sign-Off
-| Item | Prime Vendor Lead | AICC Lead | Status | Date |
+| Item | Prime Vendor Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | Governance Model Approved | | | | |
 | Contract Controls Approved | | | | |

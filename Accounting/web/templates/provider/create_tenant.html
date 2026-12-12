@@ -19,7 +19,7 @@
                             <label class="form-label">{{ _('Subscription Tier') }}</label>
                             <select name="subscription_tier" class="form-select">
                                 {% for key, tier in tiers.items() %}
-                                <option value="{{ key }}">{{ tier.display_name }} ({{ '{:,.0f}'.format(tier.price_monthly_etb) }} ETB/{{ _('mo') }})</option>
+                                <option value="{{ key }}">{{ tier.display_name }} ({% if tier.price_monthly_etb %}{{ '{:,.0f}'.format(tier.price_monthly_etb) }} ETB/{{ _('mo') }}{% else %}{{ _(tier.price_label) }}{% endif %})</option>
                                 {% endfor %}
                             </select>
                         </div>

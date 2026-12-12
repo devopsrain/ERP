@@ -309,6 +309,23 @@ async def _lifespan(app: FastAPI):
 
 # ── App Initialization ───────────────────────────────────────────
 
+def _read_version() -> str:
+    """Single source of truth for the application version: web/VERSION
+    (kept in step with version_data_store.CURRENT_RELEASE and CHANGELOG.md)."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION"), encoding="utf-8") as fh:
+            v = fh.read().strip()
+            if v:
+                return v
+    except OSError:
+        pass
+    try:
+        from version_data_store import CURRENT_RELEASE
+        return CURRENT_RELEASE
+    except Exception:
+        return "0.0.0"
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Comprehensive ERP System",
@@ -316,7 +333,7 @@ def create_app() -> FastAPI:
         Enterprise Resource Planning system covering Accounting, HR, Sales,
         Inventory, and more.
         """,
-        version="2.1.0",
+        version=_read_version(),
         lifespan=_lifespan,
         redoc_url="/docs",
         docs_url=None,  # Disable default Swagger UI
@@ -543,31 +560,19 @@ def create_app() -> FastAPI:
         _exempt = (
             "/auth/", "/company/login", "/company/register",
             "/company/select", "/static/", "/provider/", "/sales/",
+            "/i18n/", "/api/", "/health", "/search", "/notifications",
         )
         if any(path.startswith(p) for p in _exempt):
             return await call_next(request)
 
-        MODULE_PATH = {
-            "/vat/": "vat",
-            "/journal/": "journal_entries",
-            "/accounts/": "chart_of_accounts",
-            "/income-expense/": "income_expense",
-            "/transactions/": "transactions",
-            "/inventory/": "inventory",
-            "/bid/": "bid_tracker",
-            "/cpo/": "cpo",
-            "/siem/": "siem",
-            "/backup/": "backup",
-        }
-        module = next(
-            (m for p, m in MODULE_PATH.items() if path.startswith(p)), None
-        )
-        if not module:
-            return await call_next(request)
-
+        # Every licensable module prefix lives in tenant_data_store.PATH_TO_MODULE
+        # (release 2.4.1: previously only ten prefixes were gated and the keys did
+        # not match the tier module names, so payroll, HRM, manufacturing etc.
+        # were never checked).
         try:
-            from tenant_data_store import tenant_store, ALWAYS_ALLOWED_MODULES
-            if module in ALWAYS_ALLOWED_MODULES:
+            from tenant_data_store import tenant_store, ALWAYS_ALLOWED_MODULES, module_for_path
+            module = module_for_path(path)
+            if not module or module in ALWAYS_ALLOWED_MODULES:
                 return await call_next(request)
             company_id = getattr(request.state, "company_id", None)
             if company_id and not tenant_store.is_subscription_active(company_id):

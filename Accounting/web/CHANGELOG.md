@@ -5,6 +5,60 @@ Format follows [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH
 
 ---
 
+## [2.4.3] — 2026-12-09
+
+### Fixes
+- Inventory: four pages returned a server error. `/inventory/allocations` and
+  `/inventory/maintenance` pointed at template files that do not exist (now
+  `allocations_list.html` / `maintenance_list.html`), and the "add movement" and
+  "add allocation" forms used a variable the route never passed.
+- Tests: seven assertions still used the Flask-era `resp.data`; switched to `resp.text` /
+  `resp.content`.
+- Old AWS `user_data.sh` scripts: hardcoded default passwords replaced by a placeholder.
+
+## [2.4.2] — 2026-11-13
+
+### Pricing and sales page
+- Monthly list prices set in `tenant_data_store.SUBSCRIPTION_TIERS`: Starter free, Professional
+  ETB 25,000, Enterprise ETB 75,000 (ten times the original 2,500 / 7,500). This supersedes the
+  "To be determined" placeholder from 2.4.1. Provider screens show the label for a free or unset tier.
+- Public sales page (`/sales/`) shows the new prices and now matches the licence tiers: Professional
+  lists Letters & E-Signatures, Mobile Money, ERCA Tax Forms & E-Invoices and Report Builder; tier
+  headings give the real module counts; the payroll card cites Proclamation 1395/2025; the footer
+  shows the running version instead of a fixed "v2.0".
+
+## [2.4.1] — 2026-11-03
+
+Compliance and consistency release.
+
+### Payroll
+- **Employment income tax updated to the Income Tax (Amendment) Proclamation No. 1395/2025**
+  (in force Hamle 2017 E.C. / July 2025): six monthly bands, tax-free up to ETB 2,000, then
+  15 % (2,001–4,000), 20 % (4,001–7,000), 25 % (7,001–10,000), 30 % (10,001–14,000), 35 % above 14,000.
+  Replaces the seven-band schedule (tax-free up to ETB 600) that over-withheld for every employee
+  earning more than ETB 600. Updated in `models/ethiopian_payroll.py`, `web/services/payroll_service.py`,
+  the three payroll rate tables and the unit tests; a new test keeps the two implementations in step.
+  **Verify the figures against the gazetted proclamation / Ministry of Revenues before the next payroll run.**
+
+### Licensing
+- Module licence gating now covers every module prefix (`tenant_data_store.PATH_TO_MODULE`): payroll,
+  letters, mobile money, ERCA, reports, HRM, LMS, machinery, procurement, projects, contracts, fixed assets,
+  approvals, webhooks, portal admin, Telegram, documents, manufacturing, quality, commercial, security
+  operations and bank reconciliation. Previously only ten prefixes were checked and their keys did not
+  match the tier module names.
+- `is_module_licensed` falls back to the tenant's tier definition, so tenants created before this release
+  keep access to modules that were added after their licence rows were provisioned.
+- Tier prices removed from code (`price_monthly_etb = None`, shown as "To be determined"); the sales page
+  and provider screens no longer show ETB amounts.
+
+### Platform
+- Single application version: `web/VERSION` (2.4.1) is read by the FastAPI app and matches
+  `version_data_store.CURRENT_RELEASE` and this changelog.
+- Customer names removed from shareable documents (backup guide bucket name, tender response documents,
+  quality certificate default company name).
+
+---
+
 ## [2.4.0] — 2026-10-24
 
 Security-services release — closes the gaps found against a manned-guarding company's requirements.
@@ -41,7 +95,7 @@ Security-services release — closes the gaps found against a manned-guarding co
 
 ## [2.3.0] — 2026-09-24
 
-Manufacturing ERP release for cable / process manufacturers (Belayab tender §7.2, §7.7, §7.8).
+Manufacturing ERP release for cable / process manufacturers (cable-manufacturer tender §7.2, §7.7, §7.8).
 
 ### Production (`/manufacturing`)
 - Plants, work centers, machines, product master, Technical Data Sheets (versioned, one approved per
@@ -234,7 +288,7 @@ Manufacturing ERP release for cable / process manufacturers (Belayab tender §7.
 - Income & Expense Dashboard with time-frame filtering
 
 **Payroll**
-- Ethiopian Payroll with all tax brackets (Proclamation 1263/2023)
+- Ethiopian Payroll with all tax brackets (seven-band schedule in force at the time; replaced in 2.4.1)
 - Employee CRUD, salary calculation, payslip generation
 - Monthly/annual payroll reports
 

@@ -83,6 +83,8 @@ sCell = S("Cell",
     fontName="Helvetica", fontSize=8.5, textColor=C_TEXT, leading=11)
 sCellBold = S("CellBold",
     fontName="Helvetica-Bold", fontSize=8.5, textColor=C_NAVY, leading=11)
+sCellHead = S("CellHead",
+    fontName="Helvetica-Bold", fontSize=8.5, textColor=C_WHITE, leading=11)
 sTag = S("Tag",
     fontName="Helvetica-Bold", fontSize=7.5, textColor=C_TEAL,
     alignment=TA_CENTER)
@@ -172,7 +174,7 @@ def feature_table(headers, rows_data, col_widths=None):
     """Generic two-or-three column table."""
     if col_widths is None:
         col_widths = [CW / len(headers)] * len(headers)
-    data = [[Paragraph(h, sCellBold) for h in headers]]
+    data = [[Paragraph(h, sCellHead) for h in headers]]
     for row in rows_data:
         data.append([Paragraph(str(c), sCell) for c in row])
     ts = TableStyle([
@@ -303,6 +305,9 @@ toc_entries = [
     ("25", "Ethiopian-Native, Open Platform & Workflow (v2.2)", "27"),
     ("26", "Manufacturing ERP: Production, Quality, Commercial (v2.3)", "30"),
     ("27", "Security Services: Operations & Bank Reconciliation (v2.4)", "33"),
+    ("28", "Integration Map, Background Jobs & Localisation", "35"),
+    ("A", "Appendix A — Application Screens (20 figures)", "37"),
+    ("B", "Appendix B — Sample Data Sheet", "57"),
 ]
 
 toc_data = []
@@ -344,11 +349,14 @@ overview_data = [
     ["Platform",           "FastAPI (Python 3.12) · Jinja2 templates · PostgreSQL 16 · Redis sessions"],
     ["Hosting",            "Self-hosted Docker Compose · Nginx TLS reverse proxy · runs on a single server or in the cloud"],
     ["Remote access",      "Tailscale VPN (WireGuard) or HTTPS — the server need not be exposed to the internet"],
-    ["Multi-tenancy",      "Per-company data isolation via PostgreSQL Row-Level Security"],
+    ["Multi-tenancy",      "Per-company isolation: PostgreSQL Row-Level Security on the core tables, company scoping in every module data store (228 tables)"],
     ["Authentication",     "Session cookies · password policy, expiry and history · Bearer tokens and scoped API keys"],
     ["Tax compliance",     "VAT 15 %, withholding rules, monthly VAT return and withholding forms, gapless e-invoice numbering (Ministry of Revenues / ERCA)"],
     ["Languages",          "English and Amharic, switchable per user · Ethiopian calendar with Ethiopian-date entry on every date field"],
-    ["Modules",            "38 integrated modules — see the capability matrix below and sections 3–27"],
+    ["Modules",            "38 integrated modules — see the capability matrix below and sections 3–28"],
+    ["Industry suites",    "Manufacturing (production, quality, commercial) for cable / process plants · Security Operations for manned-guarding companies"],
+    ["Background jobs",    "20 scheduled jobs (depreciation, approvals escalation, webhooks retry, payments matching, report schedules, Telegram digest, production KPIs, quality reminders, credit checks, guard no-shows, payroll feed)"],
+    ["Monitoring",         "Uptime Kuma side stack: HTTP, TLS-expiry and backup-heartbeat monitors with alerting"],
     ["Payments",           "Telebirr, CBE Birr, M-Pesa, bank and cash recording with automatic reconciliation"],
     ["Integrations",       "REST API v1/v2 · per-tenant API keys · signed webhooks · Nextcloud documents · Telegram bot"],
     ["Portals",            "Customer and supplier self-service portal with separate secure login"],
@@ -372,7 +380,7 @@ story.append(Paragraph(
 capability_matrix = [
     ["Finance & Tax", "Chart of Accounts · Journal Entries · Income & Expense · Transactions & Flagging · "
                       "VAT Portal · ERCA Tax Forms & E-Invoices · Fixed Assets & Depreciation · "
-                      "Financial Statements (balance sheet, cash flow, P&L, cost centres, AR/AP) · "
+                      "Financial Statements (balance sheet, cash flow, P&amp;L, cost centres, AR/AP) · "
                       "Mobile Money Payments & Reconciliation · Bank Reconciliation · Forecasting"],
     ["People",       "Ethiopian Payroll (PAYE, pension) · Human Resources (leave, self-service, KPIs, analytics) · "
                      "Learning Management (courses, quizzes, certificates)"],
@@ -482,9 +490,14 @@ story.append(module_card(
         "CSRF-protected login form with rate-limiting",
         "Session stored in Redis (fallback to signed cookie)",
         "Audit log of every login / logout event in SIEM",
+        "No built-in demo or default accounts: the first super-administrator is created from "
+        "DEFAULT_ADMIN_USERNAME / DEFAULT_ADMIN_PASSWORD at first start (or a random password logged once), "
+        "after which the variables are removed",
+        "Account lockout after repeated failures, password history, session rotation on login",
     ],
     tech_notes="Passwords hashed with bcrypt. Sessions use server-side Redis store "
-               "with SameSite=Lax cookies. Bearer tokens are SHA-256 hashed in DB."
+               "with SameSite=Lax cookies. Bearer tokens and API keys are SHA-256 hashed in DB. "
+               "Portal users (customers / suppliers) are a separate principal type with their own session."
 ))
 
 auth_routes = [
@@ -1109,6 +1122,12 @@ api_routes = [
     ["/api/v2/sync/inventory",        "GET",    "User",  "Mobile inventory sync with delta support"],
     ["/machinery/api/assets",         "GET",    "User",  "Machinery assets JSON endpoint"],
     ["/machinery/api/check-certification", "GET","User", "Verify operator certification for asset"],
+    ["/api/v1/* with X-API-Key",      "any",    "API key","Per-tenant scoped API keys (hashed, expiring, revocable) as an alternative to Bearer tokens"],
+    ["/webhooks/inbound/{provider}",  "POST",   "Signed", "Inbound receiver for payment-provider and partner callbacks (HMAC-verified)"],
+    ["/webhooks/endpoints",           "GET/POST","Admin", "Subscribe external systems to EBMS events (invoice.*, payment.*, approval.decided …)"],
+    ["/secops/api/checkin",           "POST",   "Bearer", "Guard check-in / check-out with optional GPS, used by the Telegram bot"],
+    ["/telegram/webhook",             "POST",   "Secret", "Telegram bot update receiver"],
+    ["/erca/export/audit",            "GET",    "Admin",  "ERCA audit export (JSON + Excel) of invoices, returns and number-gap audit"],
 ]
 story.append(feature_table(
     ["Endpoint", "Method", "Auth", "Description"],
@@ -1239,7 +1258,9 @@ security_items = [
      "Secrets live in an untracked .env file — never in code or git."),
     ("Ethiopian Tax Compliance",
      "VAT calculations aligned with ERCA proclamation. "
-     "Payroll PAYE follows Ethiopian Income Tax Proclamation No. 979/2016. "
+     "Payroll PAYE follows the Income Tax (Amendment) Proclamation No. 1395/2025 (six bands, "
+     "tax-free up to ETB 2,000 a month, in force from July 2025); rates are configuration constants "
+     "reviewed against the Ministry of Revenues schedule each fiscal year. "
      "Pension rates: employee 7%, employer 11% per labour proclamation."),
 ]
 
@@ -1269,8 +1290,11 @@ infra_rows = [
     ["Application",      "web / api / event-worker","Uvicorn ASGI containers, 2 workers, health-checked"],
     ["Database",         "PostgreSQL 16 (container)","Data on named Docker volume, port bound to 127.0.0.1"],
     ["Cache / events",   "Redis 7 (container)",     "Sessions + pub/sub event bus, appendonly persistence"],
-    ["Remote access",    "Tailscale VPN",           "Subnet routing 192.168.68.0/24 — no port forwarding"],
-    ["Backups",          "cron + deploy/backup.sh", "Nightly pg_dump + app-data archive, 30-day retention"],
+    ["Remote access",    "Tailscale VPN",           "WireGuard mesh / funnel — no port forwarding; nginx bound to the LAN address so it never collides with the VPN listener"],
+    ["Backups",          "cron + deploy/backup.sh", "Nightly pg_dump + app-data archive, 30-day retention, optional S3-compatible off-site copy"],
+    ["Monitoring",       "Uptime Kuma (side stack)", "HTTP, TLS-expiry and push-heartbeat monitors for app, database backup and disk; alerts by e-mail / Telegram"],
+    ["Documents",        "Nextcloud (side stack)",   "WebDAV document store used by contracts, quality and security operations; local-disk fallback"],
+    ["Recovery",         "deploy/fix-https.sh",      "One-command repair after power loss: port binding, VPN route, certificate renewal"],
     ["CI",               "Azure Pipelines",         "Tests against live Postgres 16 + Redis 7 on every push"],
     ["Deploy workflow",  "git pull + compose build", "No manual file edits on the server; config via .env/override"],
 ]
@@ -1293,6 +1317,13 @@ env_rows = [
     ["LOG_LEVEL",             "Optional", "DEBUG / INFO / WARNING / ERROR (default: INFO)"],
     ["S3_BUCKET",             "Optional", "S3 bucket name for off-site backup uploads"],
     ["PROVIDER_ADMIN_PASSWORD","Optional","Provider admin portal password — portal disabled (fail-closed) when unset"],
+    ["DEFAULT_ADMIN_USERNAME / _PASSWORD", "First start", "Creates the first super-administrator; remove after the first login"],
+    ["HTTP_BIND_IP / HTTPS_BIND_IP", "Optional", "Address nginx binds to (default all interfaces); set to the LAN IP when a VPN listener shares port 443"],
+    ["TZ",                    "Optional", "Container time zone, e.g. Africa/Addis_Ababa (schedules and Ethiopian dates)"],
+    ["TELEGRAM_BOT_TOKEN / TELEGRAM_WEBHOOK_SECRET", "Optional", "Enables the Telegram bot; webhook secret is mandatory when set"],
+    ["NEXTCLOUD_URL / _USER / _PASSWORD", "Optional", "Switches document storage from local disk to Nextcloud WebDAV"],
+    ["TELEBIRR_* / CBEBIRR_* / MPESA_*", "Optional", "Provider credentials; mobile money runs in record-only mode until set"],
+    ["PORTAL_BASE_URL",       "Optional", "Public base URL used in portal invitation e-mails"],
 ]
 story.append(feature_table(
     ["Variable", "Required", "Description"],
@@ -1306,12 +1337,25 @@ story.append(feature_table(
 story.append(PageBreak())
 story += section_header("23. Database Schema Reference", "◆")
 story.append(Paragraph(
-    "Complete list of PostgreSQL tables used by EBMS modules. All tables support "
-    "multi-tenancy via company_id column and Row-Level Security policies. "
-    "The full schema is created idempotently at application startup from "
-    "aws-deployment/init_db.sql plus per-module ensure_schema() initializers run in the "
-    "FastAPI lifespan; Alembic migrations apply incremental ALTERs on upgrade.",
+    "EBMS release 2.4 uses <b>228 PostgreSQL tables</b>, documented table by table in web/DB_DIAGRAM.md. "
+    "Core tables carry Row-Level Security policies; every module table carries a company_id column "
+    "that each data store filters on (line and log tables inherit tenancy through their parent). "
+    "The core schema is created idempotently at application startup from aws-deployment/init_db.sql; "
+    "each module creates its own tables with CREATE TABLE IF NOT EXISTS from an ensure_schema() "
+    "initializer run in the FastAPI lifespan, so upgrades need no manual migration.",
     sBody))
+story.append(feature_table(
+    ["Origin", "Tables", "Isolation"],
+    [
+        ["Core: auth, tenants, VAT, journal, chart of accounts, transactions, payroll, HRM, finance, inventory, bids, CPO, machinery, LMS, SIEM, system", "47", "RLS on 15 tables + company_id"],
+        ["Release 2.0 operations suite: communication, projects, procurement, events, contracts, stakeholders", "33", "company_id in data store"],
+        ["Release 2.2: approvals, fixed assets, webhooks & API keys, mobile money, ERCA, report builder, portal, Telegram, documents", "46", "company_id in data store"],
+        ["Release 2.3: manufacturing (32), quality (17 incl. 6 generated inspection tables), commercial (31), bid results (1)", "81", "company_id in data store"],
+        ["Release 2.4: security operations (15), bank reconciliation (6)", "21", "company_id in data store"],
+    ],
+    col_widths=[CW - 70*mm, 20*mm, 50*mm]
+))
+story.append(Spacer(1, 3*mm))
 story.append(Spacer(1, 2 * mm))
 
 story.append(Paragraph("<b>Core Business Tables</b>", sH2))
@@ -1414,7 +1458,7 @@ story.append(feature_table(
     col_widths=[48*mm, 55*mm, CW - 103*mm]
 ))
 
-story.append(Paragraph("<b>Tables added in releases 2.2 and 2.3 (by family)</b>", sH2))
+story.append(Paragraph("<b>Tables added in releases 2.2, 2.3 and 2.4 (by family)</b>", sH2))
 story.append(Paragraph(
     "Each family is created idempotently by its module on first start, carries a company_id "
     "column, and is never altered by later releases without an explicit migration.", sBody))
@@ -1429,9 +1473,11 @@ new_tables = [
     ["telegram_*", "Telegram Bot", "links, link codes, subscriptions, outbox, updates log"],
     ["documents, document_*", "Documents", "metadata, share links, folders, audit"],
     ["bid_results", "Bid Tracker", "bidder names and prices per bid"],
-    ["mfg_* (34 tables)", "Production", "plants, work centres, machines, products, TDS, BOM, routings, calendar, shifts, plans, capacity, raw-material plans, production orders, operations, materials, logs, downtime, labour, transfers, KPIs"],
-    ["quality_*", "Quality Management", "specifications, six inspection types, equipment and calibration, complaints, CAPA, NCR, audits and checklists"],
-    ["commercial_*", "Sales & Marketing", "customers, products, price lists, discounts, territories, reps, proformas, sales orders and approvals, MO requests, deliveries, dispatches, invoices, receipts, returns, forecasts, commissions, campaigns, events, leads, competitors"],
+    ["mfg_* (32 tables)", "Production", "plants, work centres, machines, products, TDS, BOM, routings, calendar, shifts, plans, capacity, raw-material plans, production orders, operations, materials, logs, downtime, labour, transfers, KPIs, sequences, settings"],
+    ["quality_* (17 tables)", "Quality Management", "specifications, six inspection types (raw material, in-process, insulation, final, packing, conductor delivery) with inspection lines, equipment and calibration, complaints, CAPA, NCR, audits and checklists, sequences"],
+    ["commercial_* (31 tables)", "Sales & Marketing", "customers, products, price lists, discounts, territories, reps, proformas, sales orders and approvals, MO requests, deliveries, dispatches, invoices, receipts, returns, reservations, forecasts, commissions, campaigns, events, leads, competitors"],
+    ["secops_* (15 tables)", "Security Operations", "clients, sites, posts, shift templates, guards, rosters, assignments, attendance, kit items and issues, incidents, payroll feed, holidays, sequences, settings"],
+    ["bank_* (6 tables)", "Bank Reconciliation", "bank accounts, statements, statement lines, reconciliations, reconciled ledger lines, adjustments"],
 ]
 story.append(feature_table(
     ["Family", "Module", "Contents"],
@@ -1738,53 +1784,182 @@ story.append(module_card(
 ))
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# APPENDIX A — APPLICATION SCREENSHOTS
+# 28. INTEGRATION MAP, BACKGROUND JOBS & LOCALISATION
 # ═══════════════════════════════════════════════════════════════════════════════
 story.append(PageBreak())
-story += section_header("Appendix A — Application Screenshots", "◆")
+story += section_header("28. Integration Map, Background Jobs & Localisation", "◆")
 story.append(Paragraph(
-    "The following screenshots show the EBMS user interface across key modules. "
-    "Each screen mirrors the live application layout including sidebar navigation, "
-    "KPI cards, data tables, and status badges.",
+    "The modules are not silos. The table below lists the places where one module writes into "
+    "another, which is what turns 38 modules into one system: a sales order approved in Commercial "
+    "becomes a production order, a guard's attendance becomes overtime in Payroll, and every "
+    "invoice, payment and adjustment ends in the general ledger.", sBody))
+story.append(Spacer(1, 2 * mm))
+story.append(Paragraph("28.1 Cross-module integration points", sH2))
+integration_rows = [
+    ["Commercial sales order (approved)", "Manufacturing", "Production order created from the sales order (make-to-order); MO number assigned gaplessly"],
+    ["Manufacturing consumption / output", "Journal", "Material-issue and finished-goods journals posted to the ledger; finished goods received into inventory"],
+    ["Quality raw-material inspection", "Manufacturing", "Rejected lots cannot be issued to a production order"],
+    ["Commercial invoice", "VAT portal · ERCA", "Invoice posted as VAT income and numbered in the ERCA series; optional webhook event"],
+    ["Security Ops attendance", "Payroll", "Monthly feed: days present, night hours, overtime at labour-proclamation multipliers, in the payroll import layout"],
+    ["Security Ops kit issue", "Inventory", "Stock movement posted when the kit item is linked to an inventory item"],
+    ["Bank reconciliation adjustments", "Journal", "Bank charges and interest posted to the mapped ledger account"],
+    ["Fixed-asset depreciation run", "Journal", "Monthly depreciation expense / accumulated depreciation posting (day 1, 02:00)"],
+    ["Mobile-money receipts", "VAT income / expenses", "Scored match suggestions; confirmed matches mark the record paid"],
+    ["Any approvable entity", "Approval engine", "Purchase requisitions, leave, CAPA, sales orders, production orders and raw-material plans call request_approval(); decisions sync the source record"],
+    ["Any business event", "Webhooks · Telegram", "Signed outbound deliveries with retry; Telegram digest and inline approve / reject"],
+    ["Contracts · Quality · Security Ops attachments", "Document storage", "Nextcloud WebDAV when configured, local disk otherwise; preview and download in place"],
+]
+story.append(feature_table(["From", "To", "Mechanism"], integration_rows, col_widths=[48*mm, 32*mm, CW - 80*mm]))
+story.append(Spacer(1, 3 * mm))
+
+story.append(Paragraph("28.2 Scheduled background jobs (APScheduler, inside the web service)", sH2))
+jobs_rows = [
+    ["Approvals", "interval", "Escalation reminders for overdue steps; delegation expiry"],
+    ["Fixed assets", "day 1 · 02:00", "Idempotent monthly depreciation run and GL posting"],
+    ["Webhooks", "interval", "Retry pending deliveries with back-off; prune delivery logs"],
+    ["Mobile money", "interval · daily", "Process provider notifications; auto-match receipts against VAT records"],
+    ["Report builder", "every 15 min", "Run due daily / weekly / monthly schedules and e-mail the output"],
+    ["Telegram", "07:30 daily · interval", "Digest to subscribers; outbox retry"],
+    ["Manufacturing", "06:00 daily · Mon 05:30", "Daily KPIs per plant and line; past-due order flags"],
+    ["Quality", "daily", "Calibration due / expired and CAPA overdue reminders"],
+    ["Commercial", "06:30 daily · day 1", "Credit-limit check per customer; monthly forecast roll-forward"],
+    ["Security Ops", "06:00 daily · day 1", "No-show marking, licence and permit expiry flags; monthly payroll feed"],
+    ["Backup", "nightly (host cron)", "Database dump and uploads archive; heartbeat ping to the monitoring stack"],
+]
+story.append(feature_table(["Module", "Schedule", "Job"], jobs_rows, col_widths=[32*mm, 38*mm, CW - 70*mm]))
+story.append(Spacer(1, 3 * mm))
+
+story.append(Paragraph("28.3 Localisation in practice", sH2))
+story.append(Paragraph(
+    "Every screen, menu, report label and validation message is wrapped in the translation "
+    "function; the Amharic catalogue covers all 10,900 wrapped strings with no untranslated "
+    "entries. Dates are stored as ISO values and rendered in both calendars: the navigation bar "
+    "shows today's Ethiopian date, every date column can show the Ethiopian date beside the "
+    "Gregorian one, and every date input carries an Ethiopian-calendar badge and picker. The "
+    "fiscal year follows Hamle 1 – Sene 30; Ge'ez numerals are available for formal documents. "
+    "Figure 8 in Appendix A shows the dashboard in Amharic.", sBody))
+story.append(Spacer(1, 2 * mm))
+story.append(Paragraph("28.4 Module engineering pattern", sH2))
+story.append(Paragraph(
+    "Each module is three files: a data store (schema and queries, company-scoped), a router "
+    "(screens and JSON endpoints) and an optional jobs file. The application registers routers "
+    "through a tolerant factory, creates each store's tables with CREATE TABLE IF NOT EXISTS and "
+    "wires the jobs at start-up, so a missing or failing optional module can never prevent the "
+    "system from starting. Test coverage: 341 automated tests for the risk and screener tooling "
+    "and module-level test suites for every 2.2 – 2.4 module (approval engine, webhooks signing, "
+    "manufacturing logic, quality evaluation, security operations, bank matching).", sBody))
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# APPENDIX A — APPLICATION SCREENS
+# ═══════════════════════════════════════════════════════════════════════════════
+story.append(PageBreak())
+story += section_header("Appendix A — Application Screens", "◆")
+story.append(Paragraph(
+    "The following figures show representative EBMS screens across the modules, rendered at "
+    "print resolution (3000 × 1920 px) in the layout and colour scheme of the application: grouped "
+    "sidebar navigation, Gregorian and Ethiopian dates in the top bar, KPI cards, data tables and "
+    "status badges. Figures 8 to 20 cover the modules added in releases 2.2 to 2.4. Data shown is "
+    "illustrative sample data for a cable manufacturer and a guarding company.",
     sBody))
 story.append(Spacer(1, 3 * mm))
 
 _screenshots = [
     ("01_dashboard.png",
      "Figure 1 — Main Dashboard",
-     "The central dashboard aggregates live KPIs from all modules: employee count, "
-     "VAT payable, open CPOs, inventory alerts, open bids, payroll totals, pending "
-     "letters, and SIEM alerts. Recent transactions are shown with account codes and status badges."),
+     "KPI cards aggregated from every module (employees, VAT payable for the current return, open CPOs, "
+     "inventory alerts, bids, payroll, approvals waiting, production output), the latest ledger postings with "
+     "their source module, and the overnight job summary (depreciation, Telegram digest, report schedules, "
+     "credit check, no-show marking, backup)."),
     ("02_payroll.png",
-     "Figure 2 — Payroll Module — Employee List",
-     "Employee register listing all staff with department, position, and basic salary. "
-     "Summary cards display total gross payroll, PAYE income tax, and employer pension. "
-     "Action buttons link to Add Employee, Org Chart, Calculate Payroll, and Excel Export."),
+     "Figure 2 — Payroll — Employee Register",
+     "Employee register with department, position, basic salary, allowances and pension rate. Summary cards "
+     "show gross payroll, PAYE under Proclamation 1395/2025 and the 7 % / 11 % pension split; guards' hours "
+     "arrive from the Security Operations payroll feed. Actions: add, Excel import, calculate, payslips, bank file."),
     ("03_vat.png",
      "Figure 3 — VAT Portal — Financial Summary",
-     "VAT portal summary showing annual income, expenses, VAT collected (output), VAT paid "
-     "(input), and net VAT payable to ERCA. The income register displays VAT type, gross/net "
-     "split, and calculated VAT per transaction."),
+     "Gross income and expenses, output and input VAT and the net amount payable to the Ministry of Revenues, "
+     "with the income register showing TIN, VAT type (standard, exempt, zero-rated export), VAT and net per "
+     "record. The button opens the computed ERCA monthly return (Figure 9)."),
     ("04_letters.png",
      "Figure 4 — Letters & E-Signatures",
-     "Letter register with sequential REF-xxxx references, PM/FM/MD signature status "
-     "indicators (green = signed, grey = pending), and status badges. "
-     "Navigation links to Compose, Mail Tracker, and Signature drawing pads."),
+     "Letter register with sequential references, PM / FM / MD signature indicators (green signed, grey pending) "
+     "and dispatch status. Compose, mail tracker, signature pads and templates are one click away."),
     ("05_inventory.png",
      "Figure 5 — Inventory Management",
-     "Inventory items list with SKU, category, current stock vs minimum stock threshold, "
-     "unit price, and colour-coded status badges. Red 'Low' badges alert on items below "
-     "reorder point. Summary cards show total items, total value, and open requisitions."),
+     "Raw material, finished goods, spare parts and uniforms in one register with on-hand, reserved (from "
+     "Commercial sales orders), minimum stock, unit cost and value; red badges mark items below the reorder point."),
     ("06_siem.png",
      "Figure 6 — SIEM Security Event Log",
-     "Security dashboard showing active HIGH/MEDIUM alerts in a red alert panel, followed "
-     "by the full event log with IP addresses, authenticated usernames, module paths, "
-     "endpoint URLs, and success/failure status badges for every HTTP mutation."),
+     "Active alerts (brute force with automatic lockout, large imports, off-hours API-key use) above the full "
+     "event log: timestamp, IP, user or API key, module, endpoint, severity and result for every mutation and job."),
     ("07_bids.png",
-     "Figure 7 — Bid Tracker",
-     "Active bid register with organisation name, submission deadline, bid amount (ETB), "
-     "assigned case handler, and colour-coded status badges (Open/Submitted/Won/Lost). "
-     "Summary cards show open bids, submitted bids, won bids, and total won contract value."),
+     "Figure 7 — Bid Tracker with Results and Confidential Documents",
+     "Active tender register with deadlines, amounts and handlers; the bid-results table records every bidder's "
+     "price and rank after the opening, and supplier price breakdowns are stored as confidential documents "
+     "visible to administrators only."),
+    ("08_amharic.png",
+     "Figure 8 — Dashboard in Amharic with Ethiopian Calendar",
+     "The same dashboard after switching the language: navigation, cards, table headings and statuses in "
+     "Amharic, dates shown in both the Ethiopian (E.C.) and Gregorian calendars, and the Ethiopian date badge "
+     "and picker that appears under every date field."),
+    ("09_erca_vat_return.png",
+     "Figure 9 — ERCA Monthly VAT Return, Invoice Series and Withholding",
+     "The declaration lines (taxable, zero-rated and exempt sales, input VAT, credit carried forward, net payable) "
+     "computed from the VAT portal for the Ethiopian month, exports to PDF, Excel and the audit package; the "
+     "gapless invoice series with its tamper-evident hash chain; and the withholding register at 2 % and 30 %."),
+    ("10_mobile_money.png",
+     "Figure 10 — Mobile Money Reconciliation Workbench",
+     "Telebirr, CBE Birr and M-Pesa balances, suggested matches between received payments and open income "
+     "records scored on amount, date, reference and payer, the payment accounts with their capture mode, and the "
+     "log of signed inbound provider notifications."),
+    ("11_approvals.png",
+     "Figure 11 — Approval Engine Inbox and Timeline",
+     "Requests waiting for the signed-in approver across modules (purchase requisitions, sales orders, leave, "
+     "CAPA, production orders, raw-material plans, payments) with step position, due date and one-click decisions, "
+     "and the sequential three-approver timeline of a sales order above the amount band."),
+    ("12_fixed_assets.png",
+     "Figure 12 — Fixed Assets Register and Depreciation Run",
+     "Asset register with Ethiopian tax classes, acquisition cost, method (straight-line, declining balance, "
+     "sum-of-years, units of production), accumulated depreciation and net book value; the monthly run preview "
+     "by category with its GL accounts, and the seeded tax classes."),
+    ("13_report_builder.png",
+     "Figure 13 — Report Builder",
+     "Choose one of 28 whitelisted data sources, pick columns, filters (including the Ethiopian fiscal year), "
+     "grouping and chart type, preview the result, export to Excel or PDF, or schedule it by e-mail."),
+    ("14_production_orders.png",
+     "Figure 14 — Manufacturing Orders and Shop-floor Logging",
+     "Production orders with gapless MO numbers, linked sales orders, lifecycle status and progress; the hourly "
+     "shop-floor log for one order (output, scrap, downtime with reason) and its BOM materials with planned, "
+     "issued and consumed quantities and lot numbers."),
+    ("15_process_map.png",
+     "Figure 15 — End-to-end Process Map",
+     "The sixteen-step customer-order-to-delivery flow (tender §7.2) with live status per sales order; each step "
+     "names its owning department and links to the module that performs it."),
+    ("16_quality_spc.png",
+     "Figure 16 — Quality: Final Inspection, SPC, Calibration and CAPA",
+     "A final product inspection evaluated automatically against IEC specification values, raising a "
+     "non-conformance report on failure and issuing the certificate of analysis on pass; the SPC control chart "
+     "with UCL / LCL and Cp / Cpk; the calibration register and open CAPA / NCR items."),
+    ("17_commercial_pipeline.png",
+     "Figure 17 — Commercial Order-to-Cash Pipeline",
+     "Sales orders from proforma to receipt with approval progress, credit-limit status, stage, linked "
+     "manufacturing order and invoice; below, credit control, forecast versus actual by territory and "
+     "marketing campaigns with leads won."),
+    ("18_security_ops.png",
+     "Figure 18 — Security Operations Deployment Dashboard",
+     "Posts uncovered today, guards on duty, absences and expiring licences; the weekly roster per site "
+     "(posts × days × shifts) with an uncovered night shift highlighted; today's attendance with GPS and "
+     "Telegram check-ins; and the monthly attendance-to-payroll feed."),
+    ("19_bank_reconciliation.png",
+     "Figure 19 — Bank Reconciliation Workbench",
+     "Imported statement lines beside the ledger lines of the mapped account, auto-matched on amount, date and "
+     "reference, with adjustments for bank charges and interest posted from the workbench and the reconciliation "
+     "statement closing at zero difference."),
+    ("20_customer_portal.png",
+     "Figure 20 — Customer & Supplier Portal",
+     "Mobile view of a customer's invoices with payment status and a support-ticket entry point; supplier view "
+     "scoped to the supplier's own TIN with purchase orders, payments received and an RFQ response form. Portal "
+     "users have their own identity, session and rate limiter."),
 ]
 
 for idx, (fname, title, caption) in enumerate(_screenshots):
@@ -1793,9 +1968,13 @@ for idx, (fname, title, caption) in enumerate(_screenshots):
         story.append(Paragraph(f"[Screenshot not found: {fname}]", sNote))
         continue
 
-    story.append(Paragraph(f"<b>{title}</b>", sH2))
-
-    img_obj = RLImage(img_path, width=CW, height=CW * 580/900)
+    try:
+        from PIL import Image as _PILImage
+        with _PILImage.open(img_path) as _im:
+            _ratio = _im.height / _im.width
+    except Exception:
+        _ratio = 640 / 1000
+    img_obj = RLImage(img_path, width=CW, height=CW * _ratio)
     img_table = Table(
         [[img_obj]],
         colWidths=[CW],
@@ -1820,8 +1999,7 @@ for idx, (fname, title, caption) in enumerate(_screenshots):
             ("BOX",           (0,0), (-1,-1), 0.5, C_BORDER),
         ])
     )
-    story.append(KeepTogether([img_table, cap_table]))
-    story.append(PageBreak())
+    story.append(KeepTogether([Paragraph(f"<b>{title}</b>", sH2), img_table, cap_table, Spacer(1, 6 * mm)]))
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # APPENDIX B — SAMPLE DATA SHEET
@@ -1859,10 +2037,10 @@ story.append(feature_table(
         ["Housing Allowance",         "3,000",    "Taxable allowance"],
         ["Overtime (8 hrs x 1.25)",   "2,500",    "Regular overtime rate"],
         ["Gross Taxable Income",      "57,500",   "Basic + taxable allowances + OT"],
-        ["Income Tax (PAYE)",         "-14,575",  "35% bracket: ETB 7,800 threshold"],
+        ["Income Tax (PAYE)",         "-18,075",  "Proclamation 1395/2025: 57,500 x 35% - 2,050 quick deduction"],
         ["Employee Pension (7%)",     "-3,640",   "7% of basic salary"],
         ["CPO Deduction",             "0",        "No outstanding CPO this period"],
-        ["NET PAY",                   "41,285",   "Deposited to CBE account"],
+        ["NET PAY",                   "35,785",   "Deposited to CBE account"],
         ["Employer Pension (11%)",    "5,720",    "Additional cost to organisation"],
     ],
     col_widths=[65*mm, 38*mm, CW - 103*mm]

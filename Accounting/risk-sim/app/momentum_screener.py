@@ -98,8 +98,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -153,6 +155,12 @@ CATALYST_CACHE_TTL_DAYS = 7
 CATALYST_WINDOW_DAYS = 10                     # earnings within -10..+10 days = catalyst
 SPLITS_CACHE_NAME = "splits-cache.json"       # {ticker: {"fetched": date, "splits": [{date, ratio}]}}
 SPLITS_CACHE_TTL_DAYS = 30
+FUNDAMENTALS_CACHE_NAME = "fundamentals-cache.json"  # {ticker: {"fetched": date, "raw": {...}}}
+FUNDAMENTALS_CACHE_TTL_DAYS = 7               # also refreshed when a report landed after the fetch
+FUNDAMENTALS_YOY_DAYS = (330, 400)            # a "same quarter last year" period lies this far back
+FUNDAMENTALS_REPORT_LIMIT = 40                # past earnings reports kept per ticker (~10 years)
+FUNDAMENTALS_RELEASE_WINDOW_DAYS = 150        # a period's report lands within this many days of its end
+FUNDAMENTALS_ASSUMED_LAG_DAYS = {"quarterly": 75, "annual": 90}   # when no report date is known
 DATA_QUALITY_TRIGGER_RETURN = 2.0             # |ret_90d| or |ret_270d| above this -> check
 DATA_QUALITY_JUMP_MOVE = 0.5                  # |daily move| above this = a jump day
 
@@ -1088,6 +1096,8 @@ def confirmations_for(row: dict) -> list[str]:
         out.append("rs_improving")
     if (row.get("catalyst") or {}).get("kind") == "earnings":
         out.append("earnings_catalyst")
+    if (row.get("fundamentals") or {}).get("earnings_backed") is True:
+        out.append("earnings_backed")   # revenue AND EPS grew year on year
     return out
 
 
@@ -1283,7 +1293,8 @@ def data_quality_check(closes: pd.Series, splits: list[dict] | None, *, bars: in
 def enrich_row_v3(row: dict, *, closes: pd.Series | None = None, volumes: pd.Series | None = None,
                   benchmarks: dict | None = None, sector_rs_20d: float | None = None,
                   theme_share: float | None = None, warn_share: float = CONCENTRATION_WARN_SHARE,
-                  catalyst: dict | None = None, data_quality: dict | None = None) -> dict:
+                  catalyst: dict | None = None, data_quality: dict | None = None,
+                  fundamentals: dict | None = None) -> dict:
     """Attach the funnel fields to one finalist row IN PLACE (and return it):
     rs / rs_qqq_20d / sector_rs_20d, trend (if missing), acceleration,
     catalyst, data_quality, setup, risk_flags, confirmations, score, queue.
@@ -1304,6 +1315,7 @@ def enrich_row_v3(row: dict, *, closes: pd.Series | None = None, volumes: pd.Ser
     row["acceleration"] = classify_acceleration(row.get("ret_5d"), row.get("ret_20d"), row.get("ret_60d"))
     row["catalyst"] = catalyst if catalyst is not None else empty_catalyst()
     row["data_quality"] = data_quality if data_quality is not None else {"checked": False}
+    row["fundamentals"] = fundamentals if fundamentals is not None else empty_fundamentals()
     row["setup"] = classify_setup(row)
     row["risk_flags"] = risk_flags_for(row, theme_share, warn_share)
     row["confirmations"] = confirmations_for(row)
@@ -1430,6 +1442,12 @@ def analytics_block(windows: list[int]) -> dict:
                          "jump_day_move": DATA_QUALITY_JUMP_MOVE,
                          "splits_cache_ttl_days": SPLITS_CACHE_TTL_DAYS,
                          "source": "yfinance Ticker.splits (finalists only, live mode only)"},
+        "fundamentals": {"cache_ttl_days": FUNDAMENTALS_CACHE_TTL_DAYS,
+                         "yoy_quarter_gap_days": list(FUNDAMENTALS_YOY_DAYS),
+                         "earnings_backed": "revenue growth YoY > 0 and EPS YoY is growth or turned_profitable",
+                         "role": "information + one confirmation; never a gate, not in the score or queue",
+                         "source": "yfinance info + income statements + last reported EPS "
+                                   "(finalists only; live figures on live runs, point-in-time figures on replays via --attach-fundamentals)"},
         "sector_rs_min_peers": SECTOR_RS_MIN_PEERS,
         "benchmarks": list(BENCHMARK_TICKERS),
         "pace": {"accel_ratio": PACE_ACCEL_RATIO, "decel_ratio": PACE_DECEL_RATIO,
@@ -1560,6 +1578,430 @@ def _default_fetch_splits(ticker: str) -> list[dict]:
         except (TypeError, ValueError):
             continue
     return out
+
+
+# --- fundamentals: EPS, growth, annual income change, last surprise ----------
+#
+# Finalists only. Live runs use the current figures; replays get point-in-time
+# figures afterwards (fundamentals_asof / attach_fundamentals below), because the
+# statement endpoint alone serves only CURRENT fundamentals (so using it in an
+# as-of replay would be look-ahead). Information + one confirmation
+# ("earnings_backed"); never a gate, never part of the score or queue tier.
+
+def _fnum(x) -> float | None:
+    """float(x) for a real, finite number; else None (NaN/inf/str/None)."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def signed_change(new, old) -> dict:
+    """Year-on-year change that stays honest around losses. A percentage is
+    only meaningful when BOTH figures are positive; otherwise a label says
+    what happened: turned_profitable, turned_loss, loss_narrowing,
+    loss_widening. {"value": fraction|None, "label": str|None}."""
+    new, old = _fnum(new), _fnum(old)
+    if new is None or old is None:
+        return {"value": None, "label": None}
+    if old > 0 and new > 0:
+        v = new / old - 1.0
+        return {"value": round(v, 4), "label": "growth" if v > 0 else ("decline" if v < 0 else "flat")}
+    if old <= 0 < new:
+        return {"value": None, "label": "turned_profitable"}
+    if new <= 0 < old:
+        return {"value": None, "label": "turned_loss"}
+    if new > old:
+        return {"value": None, "label": "loss_narrowing"}
+    if new < old:
+        return {"value": None, "label": "loss_widening"}
+    return {"value": None, "label": "flat"}
+
+
+def _periods(rows) -> list[dict]:
+    """Normalised statement periods, newest first: [{period: iso, revenue,
+    net_income, eps}]; rows without a parseable period are dropped."""
+    out = []
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        try:
+            d = pd.Timestamp(r.get("period")).date()
+        except (TypeError, ValueError):
+            continue
+        out.append({"period": d.isoformat(), "revenue": _fnum(r.get("revenue")),
+                    "net_income": _fnum(r.get("net_income")), "eps": _fnum(r.get("eps"))})
+    return sorted(out, key=lambda r: r["period"], reverse=True)
+
+
+def _reports(rows) -> list[dict]:
+    """Normalised earnings reports, newest first: [{date: iso (the day the
+    figures were PUBLISHED), eps_estimate, eps_reported, surprise_pct}]."""
+    out = {}
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        try:
+            d = pd.Timestamp(r.get("date")).date().isoformat()
+        except (TypeError, ValueError):
+            continue
+        out[d] = {"date": d, "eps_estimate": _fnum(r.get("eps_estimate")),
+                  "eps_reported": _fnum(r.get("eps_reported")),
+                  "surprise_pct": _fnum(r.get("surprise_pct"))}
+    return sorted(out.values(), key=lambda r: r["date"], reverse=True)[:FUNDAMENTALS_REPORT_LIMIT]
+
+
+def _normalize_fundamentals_raw(raw) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    rep = raw.get("last_report") if isinstance(raw.get("last_report"), dict) else {}
+    rep_date = None
+    try:
+        if rep.get("date"):
+            rep_date = pd.Timestamp(rep.get("date")).date().isoformat()
+    except (TypeError, ValueError):
+        rep_date = None
+    return {
+        "eps_ttm": _fnum(raw.get("eps_ttm")), "eps_forward": _fnum(raw.get("eps_forward")),
+        "pe_trailing": _fnum(raw.get("pe_trailing")), "pe_forward": _fnum(raw.get("pe_forward")),
+        "net_margin": _fnum(raw.get("net_margin")),
+        "currency": raw.get("currency") if isinstance(raw.get("currency"), str) else None,
+        "quarterly": _periods(raw.get("quarterly")), "annual": _periods(raw.get("annual")),
+        "reports": _reports(raw.get("reports")),
+        "last_report": {"date": rep_date, "eps_estimate": _fnum(rep.get("eps_estimate")),
+                        "eps_reported": _fnum(rep.get("eps_reported")),
+                        "surprise_pct": _fnum(rep.get("surprise_pct"))},
+    }
+
+
+def empty_fundamentals(reason: str = "not_available") -> dict:
+    return {"available": False, "reason": reason}
+
+
+def build_fundamentals(raw: dict | None) -> dict:
+    """Pure: normalised raw statements -> the row's `fundamentals` block.
+    Growth figures are FRACTIONS (0.25 = +25%), like every return in the
+    snapshot. Year-on-year compares the latest quarter with the quarter
+    330-400 days earlier (None when Yahoo does not serve that quarter)."""
+    if not isinstance(raw, dict):
+        return empty_fundamentals()
+    raw = _normalize_fundamentals_raw(raw)
+    q, a = raw["quarterly"], raw["annual"]
+    latest_q = q[0] if q else None
+    prior_q = None
+    if latest_q:
+        d0 = date.fromisoformat(latest_q["period"])
+        for r in q[1:]:
+            gap = (d0 - date.fromisoformat(r["period"])).days
+            if FUNDAMENTALS_YOY_DAYS[0] <= gap <= FUNDAMENTALS_YOY_DAYS[1]:
+                prior_q = r
+                break
+    eps_ttm = raw["eps_ttm"]
+    if eps_ttm is None and len(q) >= 4 and all(r["eps"] is not None for r in q[:4]):
+        eps_ttm = sum(r["eps"] for r in q[:4])
+
+    eps_yoy = signed_change(latest_q["eps"], prior_q["eps"]) if latest_q and prior_q else signed_change(None, None)
+    if eps_yoy["label"] is None and latest_q and prior_q:
+        # no per-share figures: net income tells the same direction story
+        eps_yoy = signed_change(latest_q["net_income"], prior_q["net_income"])
+    rev_yoy = None
+    if latest_q and prior_q and latest_q["revenue"] is not None and (prior_q["revenue"] or 0) > 0:
+        rev_yoy = round(latest_q["revenue"] / prior_q["revenue"] - 1.0, 4)
+
+    latest_a, prior_a = (a[0] if a else None), (a[1] if len(a) > 1 else None)
+    ni_annual = signed_change(latest_a["net_income"], prior_a["net_income"]) if latest_a and prior_a \
+        else signed_change(None, None)
+    rev_annual = None
+    if latest_a and prior_a and latest_a["revenue"] is not None and (prior_a["revenue"] or 0) > 0:
+        rev_annual = round(latest_a["revenue"] / prior_a["revenue"] - 1.0, 4)
+
+    net_margin = raw["net_margin"]
+    if net_margin is None and latest_a and latest_a["net_income"] is not None and (latest_a["revenue"] or 0) > 0:
+        net_margin = latest_a["net_income"] / latest_a["revenue"]
+
+    rep = raw["last_report"]
+    surprise = rep["surprise_pct"]
+    if surprise is not None:
+        surprise = surprise / 100.0                      # Yahoo serves percent points
+    elif rep["eps_reported"] is not None and (rep["eps_estimate"] or 0) > 0:
+        surprise = rep["eps_reported"] / rep["eps_estimate"] - 1.0
+
+    backed = None
+    if rev_yoy is not None and eps_yoy["label"] is not None:
+        backed = bool(rev_yoy > 0 and eps_yoy["label"] in ("growth", "turned_profitable"))
+
+    out = {
+        "available": True,
+        "currency": raw["currency"],
+        "eps_ttm": round(eps_ttm, 4) if eps_ttm is not None else None,
+        "eps_forward": raw["eps_forward"],
+        "profitable": (eps_ttm > 0) if eps_ttm is not None else None,
+        "eps_growth_yoy": eps_yoy,
+        "revenue_growth_yoy": rev_yoy,
+        "quarter": latest_q["period"] if latest_q else None,
+        "quarter_compared": prior_q["period"] if prior_q else None,
+        "net_income_annual": latest_a["net_income"] if latest_a else None,
+        "net_income_change_annual": ni_annual,
+        "revenue_annual": latest_a["revenue"] if latest_a else None,
+        "revenue_growth_annual": rev_annual,
+        "fiscal_year": latest_a["period"] if latest_a else None,
+        "net_margin": round(net_margin, 4) if net_margin is not None else None,
+        "pe_trailing": raw["pe_trailing"], "pe_forward": raw["pe_forward"],
+        "last_report": {"date": rep["date"], "eps_estimate": rep["eps_estimate"],
+                        "eps_reported": rep["eps_reported"],
+                        "surprise": round(surprise, 4) if surprise is not None else None},
+        "earnings_backed": backed,
+    }
+    has_any = any(out[k] is not None for k in ("eps_ttm", "revenue_growth_yoy", "net_income_annual",
+                                               "pe_trailing", "pe_forward")) \
+        or eps_yoy["label"] is not None or ni_annual["label"] is not None
+    return out if has_any else empty_fundamentals("no_data_from_source")
+
+
+def _statement_periods(frame) -> list[dict]:
+    """yfinance income statement (rows = line items, columns = period ends)
+    -> [{period, revenue, net_income, eps}]. Tolerates missing line items."""
+    if frame is None or getattr(frame, "empty", True):
+        return []
+
+    def pick(col, names):
+        for n in names:
+            if n in frame.index:
+                v = _fnum(frame.at[n, col])
+                if v is not None:
+                    return v
+        return None
+
+    out = []
+    for col in frame.columns:
+        out.append({"period": col,
+                    "revenue": pick(col, ("Total Revenue", "Operating Revenue")),
+                    "net_income": pick(col, ("Net Income", "Net Income Common Stockholders")),
+                    "eps": pick(col, ("Diluted EPS", "Basic EPS"))})
+    return out
+
+
+def _default_fetch_fundamentals(ticker: str) -> dict | None:
+    """Raw fundamentals via yfinance (info + quarterly/annual income
+    statement + the last reported earnings row). Each piece is fetched on its
+    own so one failing endpoint does not lose the rest. None = nothing at all
+    could be fetched (the cache then keeps whatever it had); never raises."""
+    try:
+        yf = _import_yfinance()
+        tk = yf.Ticker(ticker)
+    except Exception:  # noqa: BLE001
+        return None
+    raw: dict = {}
+    got = False
+    try:
+        info = tk.info or {}
+        raw.update({"eps_ttm": info.get("trailingEps"), "eps_forward": info.get("forwardEps"),
+                    "pe_trailing": info.get("trailingPE"), "pe_forward": info.get("forwardPE"),
+                    "net_margin": info.get("profitMargins"),
+                    "currency": info.get("financialCurrency") or info.get("currency")})
+        got = got or bool(info)
+    except Exception:  # noqa: BLE001
+        pass
+    for key, attr in (("quarterly", "quarterly_income_stmt"), ("annual", "income_stmt")):
+        try:
+            raw[key] = _statement_periods(getattr(tk, attr))
+            got = got or bool(raw[key])
+        except Exception:  # noqa: BLE001
+            raw[key] = []
+    try:
+        frame = tk.get_earnings_dates(limit=FUNDAMENTALS_REPORT_LIMIT)
+        if frame is not None and not getattr(frame, "empty", True) and "Reported EPS" in frame.columns:
+            done = frame[frame["Reported EPS"].notna()].sort_index(ascending=False)
+            # the whole published history: what makes point-in-time fundamentals possible
+            raw["reports"] = [{"date": pd.Timestamp(ix).date().isoformat(),
+                               "eps_estimate": r.get("EPS Estimate"), "eps_reported": r.get("Reported EPS"),
+                               "surprise_pct": r.get("Surprise(%)")} for ix, r in done.iterrows()]
+            if len(done):
+                r = done.iloc[0]
+                raw["last_report"] = {"date": pd.Timestamp(done.index[0]).date().isoformat(),
+                                      "eps_estimate": r.get("EPS Estimate"),
+                                      "eps_reported": r.get("Reported EPS"),
+                                      "surprise_pct": r.get("Surprise(%)")}
+                got = True
+    except Exception:  # noqa: BLE001
+        pass
+    return _normalize_fundamentals_raw(raw) if got else None
+
+
+# --- point-in-time fundamentals for past snapshots ---------------------------
+#
+# Yahoo serves (a) every past earnings report with the day it was published
+# and the EPS reported, and (b) income statements for the last 5-7 quarters /
+# 4-5 years. From those, the figures that were PUBLIC on a past date can be
+# rebuilt without look-ahead:
+#   EPS, EPS TTM, EPS year-on-year, last surprise  -> from the reports (years back)
+#   revenue / net income year-on-year              -> from the statements, only
+#       for periods whose report was already out (so: roughly the last year)
+#   forward EPS / forward P/E                      -> never (not stored anywhere)
+# "Reported EPS" is the headline figure of the earnings release, which for
+# many companies is the adjusted (non-GAAP) number.
+
+def _release_date(period_end: date, report_dates: list[date], kind: str) -> date:
+    """The day a statement period became public: the first earnings report
+    after the period end, else period end + a conservative assumed lag."""
+    later = [r for r in report_dates
+             if period_end < r <= period_end + timedelta(days=FUNDAMENTALS_RELEASE_WINDOW_DAYS)]
+    return min(later) if later else period_end + timedelta(days=FUNDAMENTALS_ASSUMED_LAG_DAYS[kind])
+
+
+def fundamentals_asof(raw: dict | None, asof: date, price: float | None = None) -> dict:
+    """Pure: the `fundamentals` block as it could have been known BEFORE the
+    open of `asof` (a report published on `asof` itself does not count)."""
+    if not isinstance(raw, dict):
+        return empty_fundamentals("no_data_from_source")
+    raw = _normalize_fundamentals_raw(raw)
+    all_dates = [date.fromisoformat(r["date"]) for r in raw["reports"]]
+    reports = [r for r in raw["reports"] if date.fromisoformat(r["date"]) < asof and r["eps_reported"] is not None]
+
+    def known(rows, kind):
+        return [r for r in rows if _release_date(date.fromisoformat(r["period"]), all_dates, kind) < asof]
+
+    quarterly, annual = known(raw["quarterly"], "quarterly"), known(raw["annual"], "annual")
+    if not reports and not quarterly and not annual:
+        return empty_fundamentals("no_history_before_date")
+
+    eps_ttm = None
+    if len(reports) >= 4 and (date.fromisoformat(reports[0]["date"]) - date.fromisoformat(reports[3]["date"])).days <= 320:
+        eps_ttm = sum(r["eps_reported"] for r in reports[:4])
+    pe = None
+    price = _fnum(price)
+    if eps_ttm is not None and eps_ttm > 0 and price is not None and price > 0:
+        pe = round(price / eps_ttm, 2)
+    out = build_fundamentals({
+        "eps_ttm": eps_ttm, "eps_forward": None, "pe_trailing": pe, "pe_forward": None, "net_margin": None,
+        "currency": raw["currency"], "quarterly": quarterly, "annual": annual,
+        "last_report": reports[0] if reports else {},
+    })
+    if not out.get("available"):
+        if not reports:
+            return empty_fundamentals("no_history_before_date")
+        out = build_fundamentals({"eps_ttm": 0.0, "last_report": reports[0]})   # all-None skeleton
+        out.update(eps_ttm=None, profitable=None)
+
+    # EPS year-on-year from the reports themselves: reaches years further back
+    # than the statements, and is exactly what the market saw on the day
+    if reports:
+        d0 = date.fromisoformat(reports[0]["date"])
+        prior = next((r for r in reports[1:]
+                      if FUNDAMENTALS_YOY_DAYS[0] - 30 <= (d0 - date.fromisoformat(r["date"])).days
+                      <= FUNDAMENTALS_YOY_DAYS[1] + 30), None)
+        if prior is not None:
+            out["eps_growth_yoy"] = signed_change(reports[0]["eps_reported"], prior["eps_reported"])
+        out["eps_latest_quarter"] = reports[0]["eps_reported"]
+    rev, label = out.get("revenue_growth_yoy"), (out.get("eps_growth_yoy") or {}).get("label")
+    out["earnings_backed"] = bool(rev > 0 and label in ("growth", "turned_profitable")) \
+        if rev is not None and label is not None else None
+    out.update(point_in_time=True, as_of=asof.isoformat(), eps_basis="reported_eps_per_earnings_release")
+    return out
+
+
+def attach_fundamentals(output_dir: Path, start: date, end: date, *, fetch=None, force: bool = False,
+                        today: date | None = None, pause: float = 0.0) -> dict:
+    """Fill the `fundamentals` block of every bucket row in the stored
+    snapshots dated start..end with point-in-time figures (fundamentals_asof).
+    Nothing else in a snapshot changes: scores, tiers and buckets stay as they
+    were. Rows that already carry live fundamentals are kept unless force.
+    One fetch per ticker (cached for FUNDAMENTALS_CACHE_TTL_DAYS real days);
+    the cache is saved as it grows so an interrupted run resumes."""
+    out_dir = Path(output_dir)
+    today = today or datetime.now(timezone.utc).date()
+    cache_path = out_dir / FUNDAMENTALS_CACHE_NAME
+    cache = load_json_cache(cache_path)
+    stats = {"snapshots": 0, "snapshots_changed": 0, "rows_filled": 0, "rows_without_data": 0,
+             "tickers_fetched": 0, "tickers_failed": 0}
+    failed: set[str] = set()
+
+    def raw_for(ticker: str):
+        entry = cache.get(ticker)
+        if isinstance(entry, dict) and isinstance(entry.get("raw"), dict) and "reports" in entry["raw"]:
+            try:
+                if 0 <= (today - date.fromisoformat(str(entry.get("fetched"))[:10])).days < FUNDAMENTALS_CACHE_TTL_DAYS:
+                    return entry["raw"]
+            except ValueError:
+                pass
+        if fetch is None or ticker in failed:
+            return entry.get("raw") if isinstance(entry, dict) else None
+        try:
+            value = fetch(ticker)
+        except Exception:  # noqa: BLE001
+            value = None
+        if pause:
+            time.sleep(pause)
+        if value is None:
+            failed.add(ticker)
+            stats["tickers_failed"] += 1
+            return entry.get("raw") if isinstance(entry, dict) else None
+        cache[ticker] = {"fetched": today.isoformat(), "raw": _normalize_fundamentals_raw(value)}
+        stats["tickers_fetched"] += 1
+        if stats["tickers_fetched"] % 50 == 0:
+            save_json_cache(cache_path, cache)
+            logger.info("fundamentals: %d tickers fetched so far", stats["tickers_fetched"])
+        return cache[ticker]["raw"]
+
+    screener_dir = out_dir / "screener"
+    for path in sorted(screener_dir.glob("*.json")) if screener_dir.is_dir() else []:
+        try:
+            d = date.fromisoformat(path.stem)
+        except ValueError:
+            continue
+        if not (start <= d <= end):
+            continue
+        try:
+            doc = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        buckets = doc.get("buckets") if isinstance(doc, dict) else None
+        if not isinstance(buckets, dict):
+            continue
+        stats["snapshots"] += 1
+        changed = False
+        for rows in buckets.values():
+            for row in rows or []:
+                if not isinstance(row, dict) or not row.get("ticker"):
+                    continue
+                cur = row.get("fundamentals") or {}
+                if cur.get("available") and not force:
+                    continue                       # live figures from the day, or already attached
+                block = fundamentals_asof(raw_for(row["ticker"]), d, row.get("price"))
+                row["fundamentals"] = block
+                conf = row.get("confirmations")
+                if isinstance(conf, list):
+                    if block.get("earnings_backed") is True and "earnings_backed" not in conf:
+                        conf.append("earnings_backed")
+                    elif block.get("earnings_backed") is not True and "earnings_backed" in conf:
+                        conf.remove("earnings_backed")
+                stats["rows_filled" if block.get("available") else "rows_without_data"] += 1
+                changed = True
+        if changed:
+            doc["fundamentals_attached"] = {"mode": "point_in_time", "on": today.isoformat()}
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(doc, indent=2))
+            os.replace(tmp, path)
+            stats["snapshots_changed"] += 1
+    if stats["tickers_fetched"]:
+        save_json_cache(cache_path, cache)
+    logger.info("fundamentals attached: %s", stats)
+    return stats
+
+
+def fundamentals_ttl(cache: dict, ticker: str, catalyst: dict | None, today: date) -> int:
+    """Normal TTL, or 0 (= refetch now) when the company reported in the last
+    14 days and the cached figures do not include that report yet — a
+    week-old cache must not hide a quarter that landed yesterday. The 14-day
+    bound stops a ticker Yahoo never updates from being refetched forever."""
+    entry = cache.get(ticker) if isinstance(cache, dict) else None
+    days_since = _num((catalyst or {}).get("days_since_earnings"))
+    if isinstance(entry, dict) and days_since is not None and 0 <= days_since <= 14:
+        reported = (today - timedelta(days=int(days_since))).isoformat()
+        cached_rep = ((entry.get("raw") or {}).get("last_report") or {}).get("date")
+        if cached_rep is None or str(cached_rep) < reported:
+            return 0
+    return FUNDAMENTALS_CACHE_TTL_DAYS
 
 
 # --- freshness: consecutive prior snapshots in the same bucket ---------------
@@ -1755,7 +2197,8 @@ def run_screen(cfg: dict, universe: dict, *, fetch=None,
                fetch_sector=None,
                fetch_earnings=None, fetch_splits=None,
                catalyst_cache: dict | None = None, splits_cache: dict | None = None,
-               history_index: dict | None = None) -> dict:
+               history_index: dict | None = None,
+               fetch_fundamentals=None, fundamentals_cache: dict | None = None) -> dict:
     """Run the full screen and return the snapshot document (nothing written).
     `cfg` is load_screener_config() output; `universe` is load_universe()
     output. Every fetcher is injectable so tests run fully offline:
@@ -1769,7 +2212,12 @@ def run_screen(cfg: dict, universe: dict, *, fetch=None,
     snapshot "backfilled": true with the current-market-cap caveat note.
     `catalyst_cache` / `splits_cache` are {ticker: {"fetched", ...}} dicts
     updated IN PLACE (the caller persists them); `history_index` is
-    build_history_index() output for the freshness stage."""
+    build_history_index() output for the freshness stage.
+    `fetch_fundamentals` / `fundamentals_cache` fill each finalist row's
+    `fundamentals` block (EPS, growth, annual income change, last surprise).
+    They are ignored in as-of mode: Yahoo serves only CURRENT fundamentals,
+    so attaching them to a past date would be look-ahead."""
+    fundamentals_cache = fundamentals_cache if fundamentals_cache is not None else {}
     fetch_market_cap = fetch_market_cap or _default_fetch_market_cap
     fetch_52w = fetch_52w or _default_fetch_52w
     catalyst_cache = catalyst_cache if catalyst_cache is not None else {}
@@ -1929,6 +2377,22 @@ def run_screen(cfg: dict, universe: dict, *, fetch=None,
         else:
             dq_by[t] = {"checked": False}
 
+    # Stage 5b: fundamentals for every finalist (cached, weekly; refreshed
+    # early when a report landed after the cached fetch). Live runs only.
+    fund_by: dict[str, dict] = {}
+    for t in finalists:
+        if asof is not None:
+            fund_by[t] = empty_fundamentals("not_attached_to_replays")
+            continue
+        raw = cached_lookup(fundamentals_cache, t, run_day,
+                            fundamentals_ttl(fundamentals_cache, t, catalyst_by[t], run_day),
+                            fetch_fundamentals, "raw", _normalize_fundamentals_raw)
+        try:
+            fund_by[t] = build_fundamentals(raw)
+        except Exception:  # noqa: BLE001 — odd source data must never lose the row
+            logger.warning("fundamentals for %s could not be computed", t, exc_info=True)
+            fund_by[t] = empty_fundamentals("compute_error")
+
     # Stage 6: the funnel fields per bucket row (RS, acceleration, setup,
     # flags, score, queue, freshness); crowded_theme uses the row's theme
     # share WITHIN its bucket (buckets below CROWDED_FLAG_MIN_ROWS never flag).
@@ -1941,7 +2405,8 @@ def run_screen(cfg: dict, universe: dict, *, fetch=None,
             enrich_row_v3(row, benchmarks=benchmarks,
                           sector_rs_20d=sector_relative_strength(t, theme_map, ret20_map),
                           theme_share=shares.get(row.get("theme")),
-                          catalyst=catalyst_by[t], data_quality=dq_by[t])
+                          catalyst=catalyst_by[t], data_quality=dq_by[t],
+                          fundamentals=fund_by[t])
             row["bucket"] = bucket_name
             row["freshness"] = freshness_for(history_index, bucket_name, t, run_day)
         rows.sort(key=lambda r: (-r["score"]["total"], r["ticker"]))
@@ -2318,12 +2783,17 @@ def run_daily_screen(config_path: Path, output_dir: Path,
     sectors = load_sectors(Path(config_path).parent, out_dir)
     catalyst_cache = load_json_cache(out_dir / CATALYST_CACHE_NAME)
     splits_cache = load_json_cache(out_dir / SPLITS_CACHE_NAME)
+    fundamentals_cache = load_json_cache(out_dir / FUNDAMENTALS_CACHE_NAME)
     today = datetime.now(timezone.utc).date()
     doc = run_screen(cfg, universe, history=(closes, volumes), sectors=sectors,
                      fetch_sector=_default_fetch_sector,
                      fetch_earnings=_default_fetch_earnings, fetch_splits=_default_fetch_splits,
                      catalyst_cache=catalyst_cache, splits_cache=splits_cache,
-                     history_index=build_history_index(out_dir, before=today))
+                     history_index=build_history_index(out_dir, before=today),
+                     fetch_fundamentals=_default_fetch_fundamentals,
+                     fundamentals_cache=fundamentals_cache)
+    if fundamentals_cache:
+        save_json_cache(out_dir / FUNDAMENTALS_CACHE_NAME, fundamentals_cache)
     if doc.get("sector_lookups"):
         save_sector_cache(out_dir, doc["sector_lookups"])
     if catalyst_cache:
@@ -2374,6 +2844,8 @@ def run_asof(config_path: Path, output_dir: Path, asof: date, *,
     if doc.get("sector_lookups"):
         save_sector_cache(Path(output_dir), doc["sector_lookups"])
     targets = write_outputs(Path(output_dir), doc, include_latest=False)
+    if getattr(fetch, "_live_yahoo", False):
+        attach_fundamentals(Path(output_dir), asof, asof, fetch=_default_fetch_fundamentals)
     logger.info("as-of screen wrote %s (candidates=%d, doublers=%d) — market caps are CURRENT",
                 targets[0], doc["passed_filters"], len(doc["doublers"]))
     return doc
@@ -2462,6 +2934,10 @@ def run_backfill(config_path: Path, output_dir: Path, n_days: int | None = None,
                     d.isoformat(), doc["passed_filters"], len(doc["doublers"]))
     if new_sectors:
         save_sector_cache(Path(output_dir), new_sectors)
+    if written and getattr(fetch, "_live_yahoo", False):
+        # point-in-time fundamentals for the days just written (one fetch per ticker)
+        days = sorted(date.fromisoformat(p.stem) for p in written)
+        attach_fundamentals(out_dir, days[0], days[-1], fetch=_default_fetch_fundamentals)
     logger.info("backfill done: %d/%d dates written (market caps are CURRENT — "
                 "see the 'note' field in each snapshot)", len(written), len(trading_dates))
     return written
@@ -2690,8 +3166,12 @@ def main() -> None:
     mode.add_argument("--summary", metavar="FROM:TO",
                       help="aggregate the dated snapshots in a window into a period "
                            "digest (markdown + json under screener/); no fetch")
+    mode.add_argument("--attach-fundamentals", metavar="FROM:TO",
+                      help="fill point-in-time fundamentals (EPS, year-on-year changes) into "
+                           "the snapshots already stored for a window; nothing else changes")
     parser.add_argument("--force", action="store_true",
-                        help="with --backfill: rewrite dates that already have files")
+                        help="with --backfill: rewrite dates that already have files; with "
+                             "--attach-fundamentals: recompute rows that already have figures")
     parser.add_argument("--config", default=DEFAULT_CONFIG_PATH, help="path to tickers.json")
     parser.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR, help="snapshot output directory")
     parser.add_argument("--universe", default=None,
@@ -2722,6 +3202,15 @@ def main() -> None:
         written = run_backfill(config_path, output_dir, force=args.force,
                                universe_path=universe_path, start=start, end=end)
         sys.exit(0 if written is not None else 1)
+    if args.attach_fundamentals:
+        try:
+            start, end = _parse_range(args.attach_fundamentals)
+        except ValueError as exc:
+            parser.error(f"--attach-fundamentals: {exc}")
+        stats = attach_fundamentals(output_dir, start, end, fetch=_default_fetch_fundamentals,
+                                    force=args.force, pause=0.2)
+        print(json.dumps(stats))
+        sys.exit(0 if stats["snapshots"] else 1)
     if args.summary:
         try:
             start, end = _parse_range(args.summary)

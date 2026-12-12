@@ -2,6 +2,12 @@
 # One-shot server + app health report.  Run:  bash deploy/status.sh
 cd /opt/ebms/Accounting
 
+# HTTPS is pinned to the LAN IP on this server (HTTPS_BIND_IP in .env, see
+# deploy/fix-https.sh), so https://localhost does not answer. Check the address
+# nginx really listens on; fall back to localhost when it is not pinned.
+HTTPS_HOST=$(grep -E '^HTTPS_BIND_IP=' .env 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '[:space:]"' || true)
+case "$HTTPS_HOST" in ""|0.0.0.0) HTTPS_HOST=localhost ;; esac
+
 echo "══ SYSTEM ══════════════════════════════════════════════"
 uptime
 echo
@@ -15,13 +21,13 @@ docker compose ps --format "table {{.Name}}\t{{.Status}}"
 
 echo
 echo "══ APP ═════════════════════════════════════════════════"
-printf "health endpoint : "; curl -sk https://localhost/health -o /dev/null -w "%{http_code}\n" || true
-printf "login page      : "; curl -sk -o /dev/null -w "%{http_code}\n" https://localhost/auth/login || true
-printf "cert expires    : "; echo | openssl s_client -connect localhost:443 -servername ebms.devopsrain.com 2>/dev/null | openssl x509 -noout -enddate | cut -d= -f2
+printf "health endpoint : "; curl -sk "https://${HTTPS_HOST}/health" -o /dev/null -w "%{http_code}\n" || true
+printf "login page      : "; curl -sk -o /dev/null -w "%{http_code}\n" "https://${HTTPS_HOST}/auth/login" || true
+printf "cert expires    : "; echo | openssl s_client -connect "${HTTPS_HOST}:443" -servername ebms.devopsrain.com 2>/dev/null | openssl x509 -noout -enddate | cut -d= -f2
 
 echo
 echo "══ SCHEMA INIT ═════════════════════════════════════════"
-HEALTH_JSON=$(curl -sk https://localhost/health || true)
+HEALTH_JSON=$(curl -sk "https://${HTTPS_HOST}/health" || true)
 if [ -n "$HEALTH_JSON" ]; then
   if command -v jq >/dev/null 2>&1; then
     echo "$HEALTH_JSON" | jq '.checks.schema_init // "schema_init not reported"'

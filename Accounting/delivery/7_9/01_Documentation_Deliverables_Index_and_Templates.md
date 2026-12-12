@@ -1,4 +1,4 @@
-# AICC ERP Section 7.9
+# EBMS ERP Section 7.9
 # Documentation Deliverables Index and Templates
 
 ## 1. Purpose
@@ -97,7 +97,7 @@ Use this header in every formal document.
 
 ## 7. Handover Sign-Off (Documentation)
 
-| Item | Owner Sign-Off | AICC Reviewer Sign-Off | Date |
+| Item | Owner Sign-Off | Client Reviewer Sign-Off | Date |
 |---|---|---|---|
 | Architecture Docs Complete | | | |
 | Admin Guides Complete | | | |

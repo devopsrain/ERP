@@ -125,6 +125,24 @@ When making changes to v2, document here:
 - **Files Modified**: All (initial copy)
 - **Reason**: Set up version control for safe iteration
 
+### v2.1 Changes:
+- **Date**: November 2, 2026
+- **Author**: Product team (DevOpsRain)
+- **Changes**: Aligned the sales deck, PowerPoint structure and executive summary with product release 2.4.0:
+  38 modules in five groups (Accounting & Tax, People, Operations & Assets, Industry Suites, Platform);
+  new 2.2 features (Amharic UI, Ethiopian calendar, mobile money, ERCA outputs, portal, webhooks/API keys,
+  Telegram bot, Nextcloud documents, approval engine, fixed assets, report builder); 2.3 industry suites
+  (manufacturing, quality, commercial); 2.4 security operations and bank reconciliation. Tier names changed
+  from Starter/Business/Enterprise to Starter/Professional/Enterprise to match the product licence model, with
+  user and employee limits from the product. All ETB prices replaced by "To be determined". Launch offers
+  marked "to be confirmed with final pricing". The unverified customer quotes and the "100+ implementations /
+  5+ years" claims were replaced by a references placeholder pending confirmed customers.
+- **Files Modified**: v2/Ethiopian_Accounting_System_Sales_Deck.md, v2/PowerPoint_Presentation_Structure.md,
+  v2/Executive_Summary_Sales_Pitch.md, README.md, VERSION_CONTROL.md
+- **Not yet updated**: v2/Competitive_Analysis.md, v2/Sales_Training_Guide.md, v2/Sales_Package_Overview.md
+  (still describe the 8-module product and old prices)
+- **Reason**: Product grew from 8 to 38 modules between releases 1.0 and 2.4; prices under review.
+
 ### Future Changes Template:
 - **Date**: 
 - **Author**: 

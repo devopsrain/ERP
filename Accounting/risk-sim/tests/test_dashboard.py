@@ -182,3 +182,20 @@ def test_snapshot_with_pnl_timeseries_served_intact(populated_output_dir):
 def test_health_probes():
     assert client.get("/healthz").json() == {"status": "ok"}
     assert client.get("/api/v1/version").json()["version"] == main.APP_VERSION
+
+
+def test_version_single_source_and_changelog():
+    """app/VERSION is the only place the version lives; the newest CHANGELOG
+    entry and the compose image tag must not drift from it."""
+    import re
+    from pathlib import Path
+    root = Path(main.__file__).resolve().parent.parent
+    version = (root / "app" / "VERSION").read_text(encoding="utf-8").strip()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version)
+    assert main.APP_VERSION == version
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    newest = re.search(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.M)
+    assert newest and newest.group(1) == version, "bump CHANGELOG.md with app/VERSION"
+    compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+    assert not re.search(r"image: risk-sim:\d", compose), "image tag must not carry a version"
+    assert "app-version" in main.DASHBOARD_HTML

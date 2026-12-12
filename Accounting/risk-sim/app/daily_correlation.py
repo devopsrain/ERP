@@ -875,6 +875,15 @@ def run_once(config_path: Path, output_dir: Path) -> int:
     except Exception:  # noqa: BLE001
         logger.exception("momentum screener failed; correlation outputs are unaffected")
 
+    # CFD paper-trading simulation (app/paper_engine.py): runs after the
+    # screener, off unless config/paper_rules.json enables it, and guarded
+    # like the screener — it must never fail the correlation run.
+    try:
+        from app.paper_engine import run_daily_paper
+        run_daily_paper(config_path, output_dir)
+    except Exception:  # noqa: BLE001
+        logger.exception("paper engine failed; correlation and screener outputs are unaffected")
+
     return 0
 
 

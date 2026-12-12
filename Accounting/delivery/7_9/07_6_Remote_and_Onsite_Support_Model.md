@@ -35,7 +35,7 @@ Provide an integrated remote and on-site support approach to address both routin
 - Exit report with actions taken
 
 ## 7. Sign-Off
-| Item | Bidder Lead | AICC Lead | Status | Date |
+| Item | Bidder Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | Remote Model Approved | | | | |
 | On-site Trigger Matrix Approved | | | | |

@@ -16,13 +16,13 @@ admin credentials:
 
 ```bash
 aws s3api create-bucket \
-  --bucket ebms-backups-banknorwegian \
+  --bucket ebms-backups-<your-org> \
   --region eu-north-1 \
   --create-bucket-configuration LocationConstraint=eu-north-1
 ```
 
 - Name: `ebms-backups-<something unique>` — bucket names are global, so pick
-  a suffix like your org name. Used below as `ebms-backups-banknorwegian`;
+  a suffix like your org name. Used below as `ebms-backups-<your-org>`;
   replace throughout.
 - Region: `eu-north-1` (Stockholm) keeps data in the EU and close to the
   server; any region works.
@@ -42,7 +42,7 @@ Or via CLI:
 
 ```bash
 aws s3api put-bucket-lifecycle-configuration \
-  --bucket ebms-backups-banknorwegian \
+  --bucket ebms-backups-<your-org> \
   --lifecycle-configuration '{
     "Rules": [{
       "ID": "ebms-backup-retention",
@@ -71,7 +71,7 @@ grants only what `aws s3 sync` needs, and only on this bucket:
       "Sid": "ListBucket",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::ebms-backups-banknorwegian"
+      "Resource": "arn:aws:s3:::ebms-backups-<your-org>"
     },
     {
       "Sid": "ReadWriteObjects",
@@ -81,7 +81,7 @@ grants only what `aws s3 sync` needs, and only on this bucket:
         "s3:GetObject",
         "s3:DeleteObject"
       ],
-      "Resource": "arn:aws:s3:::ebms-backups-banknorwegian/*"
+      "Resource": "arn:aws:s3:::ebms-backups-<your-org>/*"
     }
   ]
 }
@@ -138,7 +138,7 @@ chmod 600 /home/devopsrain/.aws/credentials
 Add the bucket name to `/opt/ebms/Accounting/.env`:
 
 ```bash
-echo 'S3_BACKUP_BUCKET=ebms-backups-banknorwegian' >> /opt/ebms/Accounting/.env
+echo 'S3_BACKUP_BUCKET=ebms-backups-<your-org>' >> /opt/ebms/Accounting/.env
 ```
 
 ## 7. Test
@@ -150,11 +150,11 @@ bash /opt/ebms/Accounting/deploy/backup.sh
 ```
 
 You should see a line like
-`... INFO: off-site sync to s3://ebms-backups-banknorwegian/<hostname>/ completed`.
+`... INFO: off-site sync to s3://ebms-backups-<your-org>/<hostname>/ completed`.
 Then verify the objects landed:
 
 ```bash
-aws s3 ls "s3://ebms-backups-banknorwegian/$(hostname)/" --recursive --human-readable
+aws s3 ls "s3://ebms-backups-<your-org>/$(hostname)/" --recursive --human-readable
 ```
 
 The nightly cron run needs no changes — it already captures stdout/stderr to
@@ -172,10 +172,10 @@ lower. Uploads (data transfer in) are free.
 List the available dumps, copy the latest one down, and restore:
 
 ```bash
-aws s3 ls "s3://ebms-backups-banknorwegian/$(hostname)/" --recursive | sort | tail -5
+aws s3 ls "s3://ebms-backups-<your-org>/$(hostname)/" --recursive | sort | tail -5
 
 # One-liner: download latest dump and pipe into Postgres
-aws s3 cp "s3://ebms-backups-banknorwegian/$(hostname)/20260731/ebms_0300.sql.gz" - \
+aws s3 cp "s3://ebms-backups-<your-org>/$(hostname)/20260731/ebms_0300.sql.gz" - \
   | gunzip \
   | docker compose -f /opt/ebms/Accounting/docker-compose.yml exec -T postgres psql -U ebms ebms
 ```

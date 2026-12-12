@@ -199,17 +199,16 @@ Taxable Income:        18,000.00 ETB
 Employee Pension (7%):  1,050.00 ETB
 Taxable after Pension: 16,950.00 ETB
 
-Income Tax Calculation:
-- First 600 @ 0%:          0.00 ETB
-- Next 1,050 @ 10%:      105.00 ETB
-- Next 1,550 @ 15%:      232.50 ETB
-- Next 2,050 @ 20%:      410.00 ETB
-- Next 2,550 @ 25%:      637.50 ETB
-- Next 3,100 @ 30%:      930.00 ETB
-- Remaining 6,050 @ 35%: 2,117.50 ETB
-Total Income Tax:       4,432.50 ETB
+Income Tax Calculation (Proclamation No. 1395/2025):
+- First 2,000 @ 0%:        0.00 ETB
+- Next 2,000 @ 15%:      300.00 ETB
+- Next 3,000 @ 20%:      600.00 ETB
+- Next 3,000 @ 25%:      750.00 ETB
+- Next 4,000 @ 30%:    1,200.00 ETB
+- Remaining 2,950 @ 35%: 1,032.50 ETB
+Total Income Tax:       3,882.50 ETB
 
-Net Salary:            13,117.50 ETB
+Net Salary:            13,667.50 ETB
 Employer Pension (11%): 1,650.00 ETB
 Total Employer Cost:   20,250.00 ETB
 ```
@@ -226,7 +225,14 @@ class AllowanceType(Enum):
 ```
 
 ### Modifying Tax Brackets
-Update `EthiopianPayrollCalculator.INCOME_TAX_BRACKETS` in `models/ethiopian_payroll.py`
+The brackets follow the Income Tax (Amendment) Proclamation No. 1395/2025 (six bands,
+tax-free up to ETB 2,000 a month, in force from Hamle 2017 E.C. / July 2025). Confirm the
+figures with the Ministry of Revenues or a tax adviser whenever a new proclamation or
+directive is issued, then update **both** copies and the unit tests:
+- `EthiopianPayrollCalculator.INCOME_TAX_BRACKETS` in `models/ethiopian_payroll.py` (marginal bands)
+- `_TAX_BRACKETS` in `web/services/payroll_service.py` (upper limit, rate, quick deduction)
+- the rate tables shown in `web/templates/payroll/{dashboard,calculate,tax_calculator}.html`
+- `web/tests/test_business_logic.py` (the service/calculator agreement test will fail if the two copies diverge)
 
 ### Adding Custom Deductions
 Use the `add_deduction()` method in payroll processing

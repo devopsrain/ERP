@@ -1,7 +1,7 @@
 # Section 7.9 Documentation and Knowledge Transfer Package
 
 ## 1. Objective
-Deliver complete documentation and practical knowledge transfer to ensure AICC can sustainably operate, support, and improve the ERP platform.
+Deliver complete documentation and practical knowledge transfer to ensure the Client can sustainably operate, support, and improve the ERP platform.
 
 ## 2. Mandatory Documentation Pack
 - System architecture and technical documentation
@@ -27,7 +27,7 @@ Deliver complete documentation and practical knowledge transfer to ensure AICC c
 | Platform Engineering | DevOps/DBA team | Operational resilience and optimization |
 
 ## 5. Completion Criteria
-- Documentation set approved by AICC reviewers
+- Documentation set approved by Client reviewers
 - Required sessions completed by targeted participants
 - Practical evaluations passed against threshold
 - Runbook drills completed for critical scenarios
@@ -45,7 +45,7 @@ Deliver complete documentation and practical knowledge transfer to ensure AICC c
 - Module runbook checklist: 03_Admin_and_Support_Runbooks_Checklist_by_Module.md
 
 ## 8. Sign-Off
-| Item | Bidder Lead | AICC Lead | Status | Date |
+| Item | Bidder Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | Documentation Pack Delivered | | | | |
 | Training Program Delivered | | | | |

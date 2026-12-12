@@ -22,15 +22,15 @@ if PROJECT_ROOT not in sys.path:
 
 class TestEthiopianPayrollCalculation:
     """
-    Verify Ethiopian income tax brackets per Proclamation 1263/2023.
+    Verify Ethiopian income tax brackets per Income Tax (Amendment)
+    Proclamation No. 1395/2025 (in force July 2025).
     Tax brackets (monthly):
-        0   -   600     →  0%
-        601 -  1,650    →  10%
-      1,651 -  3,200    →  15%
-      3,201 -  5,250    →  20%
-      5,251 -  7,800    →  25%
-      7,801 - 10,900    →  30%
-     10,901+            →  35%
+          0 -  2,000    →  0%
+      2,001 -  4,000    →  15%
+      4,001 -  7,000    →  20%
+      7,001 - 10,000    →  25%
+     10,001 - 14,000    →  30%
+     14,001+            →  35%
     """
 
     @pytest.fixture(autouse=True)
@@ -45,34 +45,46 @@ class TestEthiopianPayrollCalculation:
 
     @pytest.mark.unit
     def test_below_threshold_no_tax(self):
-        result = self.calc.calculate_income_tax(600)
-        assert result == 0
+        # the old 600 threshold must not tax anyone any more
+        assert self.calc.calculate_income_tax(600) == 0
+        assert self.calc.calculate_income_tax(2000) == 0
 
     @pytest.mark.unit
-    def test_first_bracket_10pct(self):
-        # 1000 ETB: first 600 exempt, next 400 at 10% = 40
-        result = self.calc.calculate_income_tax(1000)
-        assert result == 40.0
+    def test_first_bracket_15pct(self):
+        # 3000 ETB: first 2000 exempt, next 1000 at 15% = 150
+        result = self.calc.calculate_income_tax(3000)
+        assert result == 150.0
 
     @pytest.mark.unit
     def test_second_bracket_boundary(self):
-        # 1650 ETB: 600 exempt + 1050 at 10% = 105
-        result = self.calc.calculate_income_tax(1650)
-        assert result == 105.0
+        # 4000 ETB: 2000 exempt + 2000 at 15% = 300
+        result = self.calc.calculate_income_tax(4000)
+        assert result == 300.0
 
     @pytest.mark.unit
     def test_third_bracket(self):
-        # 3200 ETB tax = 0 + 105 + (3200-1650)*15% = 0 + 105 + 232.5 = 337.5
-        result = self.calc.calculate_income_tax(3200)
-        assert abs(result - 337.5) < 0.01
+        # 7000 ETB tax = 0 + 300 + (7000-4000)*20% = 300 + 600 = 900
+        result = self.calc.calculate_income_tax(7000)
+        assert abs(result - 900.0) < 0.01
 
     @pytest.mark.unit
     def test_high_salary_top_bracket(self):
-        # 15000 ETB should use the 35% top bracket
+        # 15000 ETB: 300 + 600 + 750 + 1200 + 1000*35% = 3200
         result = self.calc.calculate_income_tax(15000)
-        assert result > 0
-        # Tax should be significant on 15k
-        assert result > 2000
+        assert abs(result - 3200.0) < 0.01
+
+    @pytest.mark.unit
+    def test_quick_deduction_service_matches_marginal_calculator(self):
+        """payroll_service uses income*rate-deduction; it must agree with the marginal sum."""
+        import importlib.util, os
+        spec = importlib.util.spec_from_file_location(
+            "payroll_service_under_test",
+            os.path.join(os.path.dirname(__file__), "..", "services", "payroll_service.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        svc = mod.PayrollService()
+        for gross in (0, 1500, 2000, 2001, 3999, 4000, 5500, 7000, 8200, 10000, 12000, 14000, 14001, 25000, 57500):
+            assert abs(svc.calculate_income_tax(gross) - self.calc.calculate_income_tax(gross)) < 0.01, gross
 
     @pytest.mark.unit
     def test_pension_contribution_7pct(self):

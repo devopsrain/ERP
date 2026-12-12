@@ -38,7 +38,13 @@ from app.risk_engine import Asset, run_risk_assessment
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("risk-sim")
 
-APP_VERSION = "1.0.0"
+# Single source of truth for the version: app/VERSION (shipped in the image by
+# `COPY app`). Bump it together with CHANGELOG.md — a test checks they agree.
+VERSION_PATH = Path(__file__).parent / "VERSION"
+try:
+    APP_VERSION = VERSION_PATH.read_text(encoding="utf-8").strip() or "0.0.0"
+except OSError:
+    APP_VERSION = "0.0.0"
 
 # Where the correlation-job compose service drops its daily snapshots
 # (shared named volume, mounted read-only here). Missing dir/files are a
@@ -189,6 +195,29 @@ def screener_by_date(date: str):
     if not _DATE_RE.match(date):
         raise HTTPException(status_code=404, detail="date must look like YYYY-MM-DD")
     return _read_snapshot_file(CORRELATION_OUTPUT_DIR / "screener" / f"{date}.json", "screener")
+
+
+@app.get("/api/v1/paper")
+def paper(run: str = "live"):
+    """CFD paper-trading simulation state: run=live (the daily account) or
+    run=replay (the last `python -m app.paper_engine --replay`). A missing or
+    unreadable file is a normal state -> {"available": false}. The trade log
+    and decision log are trimmed to the most recent entries."""
+    name = "replay-latest.json" if run == "replay" else "state.json"
+    path = CORRELATION_OUTPUT_DIR / "paper" / name
+    if not path.is_file():
+        return {"available": False, "run": run}
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {"available": False, "run": run}
+    if not isinstance(doc, dict):
+        return {"available": False, "run": run}
+    doc["trades_total"] = len(doc.get("trades") or [])
+    doc["trades"] = (doc.get("trades") or [])[-200:]
+    doc["decisions"] = (doc.get("decisions") or [])[-80:]
+    doc.pop("evaluated", None)
+    return {"available": True, "run": run, **doc}
 
 
 @app.post("/api/v1/simulate", response_model=SimulationResponse)

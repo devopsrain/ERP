@@ -354,7 +354,7 @@ class VersionManager:
 # ── Module-level singleton ────────────────────────────────────────
 version_manager = VersionManager()
 
-CURRENT_RELEASE = "2.4.0"
+CURRENT_RELEASE = "2.4.3"
 CURRENT_RELEASE_NOTES = (
     "Security-services release: Security Operations (client sites, posts, guard "
     "profiles with licence tracking, shift rosters, attendance with self check-in, "

@@ -1,7 +1,7 @@
 # Section 7.3 Helpdesk and User Support Model
 
 ## 1. Helpdesk Structure
-A structured multi-channel helpdesk will support all AICC ERP users.
+A structured multi-channel helpdesk will support all EBMS ERP users.
 
 ## 2. Support Channels
 - Phone hotline
@@ -53,7 +53,7 @@ A structured multi-channel helpdesk will support all AICC ERP users.
 - Root cause and corrective action
 
 ## 9. Sign-Off
-| Item | Bidder Lead | AICC Lead | Status | Date |
+| Item | Bidder Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | Channel Setup Approved | | | | |
 | SLA Matrix Approved | | | | |

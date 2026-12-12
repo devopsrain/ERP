@@ -225,7 +225,7 @@ class TestVersionBadgeInFooter:
         """Login page is public and should show the version badge."""
         resp = client.get('/auth/login')
         assert resp.status_code == 200
-        html = resp.data.decode('utf-8')
+        html = resp.text
         assert 'bi-tag-fill' in html or 'app_version' in html or 'v1.' in html, \
             "Version badge not found on /auth/login"
 
@@ -233,6 +233,6 @@ class TestVersionBadgeInFooter:
         """Protected pages should also show the version badge once logged in."""
         resp = logged_in_client.get('/version/dashboard')
         assert resp.status_code == 200
-        html = resp.data.decode('utf-8')
+        html = resp.text
         assert 'bi-tag-fill' in html or 'app_version' in html or 'v1.' in html, \
             "Version badge not found on /version/dashboard"

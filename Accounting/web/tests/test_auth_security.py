@@ -19,7 +19,7 @@ class TestLoginFlow:
     def test_login_page_loads(self, client):
         resp = client.get('/auth/login')
         assert resp.status_code == 200
-        html = resp.data.decode('utf-8')
+        html = resp.text
         assert 'login' in html.lower() or 'username' in html.lower()
 
     @pytest.mark.auth
@@ -30,7 +30,7 @@ class TestLoginFlow:
         }, follow_redirects=True)
         assert resp.status_code == 200
         # Should land on portal or dashboard after login
-        html = resp.data.decode('utf-8')
+        html = resp.text
         assert 'portal' in html.lower() or 'dashboard' in html.lower() or 'logout' in html.lower()
 
     @pytest.mark.auth
@@ -39,7 +39,7 @@ class TestLoginFlow:
             'username': 'admin',
             'password': 'wrong_password',
         }, follow_redirects=True)
-        html = resp.data.decode('utf-8')
+        html = resp.text
         # Should show error or remain on login
         assert 'invalid' in html.lower() or 'incorrect' in html.lower() or 'error' in html.lower() or 'login' in html.lower()
 
@@ -49,7 +49,7 @@ class TestLoginFlow:
             'username': 'nonexistent_user_xyz',
             'password': 'anything',
         }, follow_redirects=True)
-        html = resp.data.decode('utf-8')
+        html = resp.text
         assert resp.status_code == 200
         # Should show error
         assert 'invalid' in html.lower() or 'not found' in html.lower() or 'error' in html.lower() or 'login' in html.lower()

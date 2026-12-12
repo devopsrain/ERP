@@ -553,7 +553,7 @@
         <!-- Professional Modules -->
         <h6 class="text-uppercase fw-bold text-muted mb-3 ps-1" data-aos="fade-up">
             <i class="bi bi-circle-fill me-2" style="color:#fbbf24;font-size:.5rem;vertical-align:middle"></i>
-            {{ _('Level 2 — Professional (adds 5 modules)') }}
+            {{ _('Level 2 — Professional (adds 9 modules)') }}
         </h6>
         <div class="row g-4 mb-5">
             <div class="col-md-6 col-lg-3" data-aos="fade-up" data-aos-delay="0">
@@ -585,7 +585,7 @@
                     <span class="mod-badge badge-pro">Professional</span>
                     <div class="mod-icon" style="background:rgba(251,191,36,.15);color:#fbbf24"><i class="bi bi-people-fill"></i></div>
                     <h5>Ethiopian Payroll</h5>
-                    <p>Full Ethiopian tax brackets, pension 7%/11%, income tax, payslip generation. Supports all employee categories.</p>
+                    <p>Income tax on the six bands of Proclamation 1395/2025 (tax-free up to ETB 2,000), pension 7%/11%, payslip generation. Supports all employee categories.</p>
                 </div>
             </div>
             <div class="col-md-6 col-lg-3" data-aos="fade-up" data-aos-delay="200">
@@ -601,7 +601,7 @@
         <!-- Enterprise Modules -->
         <h6 class="text-uppercase fw-bold text-muted mb-3 ps-1" data-aos="fade-up">
             <i class="bi bi-circle-fill me-2" style="color:#a855f7;font-size:.5rem;vertical-align:middle"></i>
-            {{ _('Level 3 — Enterprise (adds 8 modules)') }}
+            {{ _('Level 3 — Enterprise (adds 29 modules)') }}
         </h6>
         <div class="row g-4 mb-5">
             <div class="col-md-6 col-lg-4" data-aos="fade-up" data-aos-delay="0">
@@ -673,7 +673,7 @@
         <!-- Operations Suite -->
         <h6 class="text-uppercase fw-bold text-muted mb-3 ps-1" data-aos="fade-up">
             <i class="bi bi-circle-fill me-2" style="color:#00d4aa;font-size:.5rem;vertical-align:middle"></i>
-            {{ _('Operations Suite — included with Enterprise') }}
+            {{ _('Operations Suite — Enterprise (Letters from Professional)') }}
         </h6>
         <div class="row g-4 mb-5">
             <div class="col-md-6 col-lg-3" data-aos="fade-up" data-aos-delay="0">
@@ -734,7 +734,7 @@
             </div>
             <div class="col-md-6 col-lg-3" data-aos="fade-up" data-aos-delay="350">
                 <div class="mod-card">
-                    <span class="mod-badge" style="background:rgba(0,212,170,.15);color:var(--accent)">Enterprise</span>
+                    <span class="mod-badge badge-pro">Professional</span>
                     <div class="mod-icon" style="background:rgba(0,212,170,.12);color:var(--accent)"><i class="bi bi-vector-pen"></i></div>
                     <h5>Letters & E-Signatures</h5>
                     <p>Sequential letter numbering with a three-tier signature workflow (PM → FM → MD) and DOCX generation.</p>
@@ -882,7 +882,7 @@
         <div class="text-center mb-5" data-aos="fade-up">
             <div class="hero-badge mx-auto mb-3"><i class="bi bi-tag-fill"></i> {{ _('Simple Pricing') }}</div>
             <h2 class="section-title">{{ _('Choose Your Level') }}</h2>
-            <p class="section-subtitle">{{ _("Start free, upgrade when you're ready. All plans include Ethiopian calendar, Birr currency, and tax compliance.") }}</p>
+            <p class="section-subtitle">{{ _("Start free, upgrade when you're ready. All plans include Amharic, the Ethiopian calendar and Birr currency. Prices are per month in ETB.") }}</p>
         </div>
 
         <div class="row g-4 justify-content-center">
@@ -892,7 +892,6 @@
                     <div class="tier-name" style="color:#5b9aff">{{ _('Level 1 — Starter') }}</div>
                     <div class="price-amount">
                         {{ _('Free') }}
-                        <span class="period">{{ _('forever') }}</span>
                     </div>
                     <p class="price-desc">Perfect for freelancers and small businesses getting started.</p>
 
@@ -930,7 +929,7 @@
                     <div class="price-popular">{{ _('Most Popular') }}</div>
                     <div class="tier-name" style="color:#fbbf24">{{ _('Level 2 — Professional') }}</div>
                     <div class="price-amount">
-                        <span class="currency">ETB</span> 2,500
+                        <span class="currency">ETB</span> 25,000
                         <span class="period">/ {{ _('month') }}</span>
                     </div>
                     <p class="price-desc">For growing businesses that need full financial operations.</p>
@@ -944,6 +943,10 @@
                         <li><i class="bi bi-check-circle-fill yes"></i> CPO Management</li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Ethiopian Payroll</li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Employee Management</li>
+                        <li><i class="bi bi-check-circle-fill yes"></i> Letters &amp; E-Signatures</li>
+                        <li><i class="bi bi-check-circle-fill yes"></i> Mobile Money: Telebirr, CBE Birr, M-Pesa</li>
+                        <li><i class="bi bi-check-circle-fill yes"></i> ERCA Tax Forms &amp; E-Invoices</li>
+                        <li><i class="bi bi-check-circle-fill yes"></i> Report Builder &amp; Scheduled Reports</li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Up to <strong>15 users</strong></li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Up to <strong>200 employees</strong></li>
                         <li class="disabled"><i class="bi bi-x-circle no"></i> Inventory & Bid Tracker</li>
@@ -968,7 +971,7 @@
                 <div class="price-card">
                     <div class="tier-name" style="color:#a855f7">{{ _('Level 3 — Enterprise') }}</div>
                     <div class="price-amount">
-                        <span class="currency">ETB</span> 7,500
+                        <span class="currency">ETB</span> 75,000
                         <span class="period">/ {{ _('month') }}</span>
                     </div>
                     <p class="price-desc">For large organizations that need everything, unlimited.</p>
@@ -986,9 +989,8 @@
                         <li><i class="bi bi-check-circle-fill yes"></i> Learning Management (LMS)</li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Machinery & Equipment</li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Operations Suite (HRM, Projects, Procurement, EMS &amp; more)</li>
-                        <li><i class="bi bi-check-circle-fill yes"></i> Mobile Money, ERCA Tax Forms &amp; E-Invoices</li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Customer &amp; Supplier Portal, Webhooks &amp; API Keys</li>
-                        <li><i class="bi bi-check-circle-fill yes"></i> Approval Engine, Fixed Assets, Report Builder</li>
+                        <li><i class="bi bi-check-circle-fill yes"></i> Approval Engine, Fixed Assets, Contracts</li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Nextcloud Documents &amp; Telegram Bot</li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Manufacturing ERP: Production, Quality, Sales &amp; Marketing</li>
                         <li><i class="bi bi-check-circle-fill yes"></i> Security Operations &amp; Bank Reconciliation</li>
@@ -1165,9 +1167,9 @@
                                 <label class="form-label fw-semibold small">{{ _('Interested Plan') }}</label>
                                 <select name="tier" class="form-select">
                                     <option value="">{{ _('Select a plan...') }}</option>
-                                    <option value="starter">{{ _('Level 1 — Starter (Free)') }}</option>
-                                    <option value="professional">{{ _('Level 2 — Professional') }} (ETB 2,500/{{ _('mo') }})</option>
-                                    <option value="enterprise">{{ _('Level 3 — Enterprise') }} (ETB 7,500/{{ _('mo') }})</option>
+                                    <option value="starter">{{ _('Level 1 — Starter') }} ({{ _('Free') }})</option>
+                                    <option value="professional">{{ _('Level 2 — Professional') }} (25,000 ETB/{{ _('month') }})</option>
+                                    <option value="enterprise">{{ _('Level 3 — Enterprise') }} (75,000 ETB/{{ _('month') }})</option>
                                 </select>
                             </div>
                             <div class="col-12">
@@ -1194,7 +1196,7 @@
     <div class="container text-center">
         <p class="mb-1">
             <i class="bi bi-cloud-rain-heavy me-1" style="color:var(--accent)"></i>
-            <strong>DevOps<span style="color:var(--accent)">Rain</span></strong> — {{ _('Ethiopian Business Management System') }} v2.0
+            <strong>DevOps<span style="color:var(--accent)">Rain</span></strong> — {{ _('Ethiopian Business Management System') }} v{{ app_version }}
         </p>
         <p class="mb-0">&copy; 2026 DevOpsRain. {{ _('All rights reserved. Built for Ethiopian businesses.') }}</p>
     </div>

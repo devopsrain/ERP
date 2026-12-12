@@ -248,15 +248,20 @@ async def allocations(request: Request, user=Depends(login_required)):
     company_id = _company(request)
     ctx = template_context(request)
     ctx.update(allocations=inv_store.get_all_allocations(company_id=company_id))
-    return templates.TemplateResponse("inventory/allocations.html", ctx)
+    return templates.TemplateResponse("inventory/allocations_list.html", ctx)
 
 
 @router.get("/maintenance", name="inventory_maintenance")
 async def maintenance(request: Request, user=Depends(login_required)):
     company_id = _company(request)
     ctx = template_context(request)
-    ctx.update(schedules=inv_store.get_maintenance_schedules(company_id=company_id))
-    return templates.TemplateResponse("inventory/maintenance.html", ctx)
+    schedules = inv_store.get_maintenance_schedules(company_id=company_id)
+    # maintenance_list.html reads `maintenance` (all rows) plus optional
+    # `upcoming` / `overdue` highlight lists.
+    ctx.update(maintenance=schedules, schedules=schedules,
+               upcoming=[],      # the "next 30 days" box needs a date filter the store lacks
+               overdue=[m for m in schedules if m.get("status") == "overdue"])
+    return templates.TemplateResponse("inventory/maintenance_list.html", ctx)
 
 
 @router.get("/reports", name="inventory_reports")
@@ -274,6 +279,7 @@ async def reports(request: Request, user=Depends(login_required)):
 @router.get("/movements/add", name="inventory_add_movement_get")
 @router.post("/movements/add", name="inventory_add_movement")
 async def add_movement(request: Request, user=Depends(login_required)):
+    data = {}          # re-fills the form after a failed save; empty on first load
     if request.method == "POST":
         form = await request.form()
         try:
@@ -285,7 +291,7 @@ async def add_movement(request: Request, user=Depends(login_required)):
         except Exception as e:
             flash(request, f"Failed: {e}", "error")
     ctx = template_context(request)
-    ctx.update(items=inv_store.get_all_items(company_id=_company(request)))
+    ctx.update(items=inv_store.get_all_items(company_id=_company(request)), movement=data)
     return templates.TemplateResponse("inventory/add_movement.html", ctx)
 
 
@@ -338,7 +344,7 @@ async def add_allocation(request: Request, user=Depends(login_required)):
         flash(request, "Allocation feature pending — not saved", "info")
         return RedirectResponse("/inventory/allocations", status_code=303)
     ctx = template_context(request)
-    ctx.update(items=inv_store.get_all_items(company_id=_company(request)))
+    ctx.update(items=inv_store.get_all_items(company_id=_company(request)), alloc={}, rentable_items=[])
     return templates.TemplateResponse("inventory/add_allocation.html", ctx)
 
 

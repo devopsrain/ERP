@@ -44,7 +44,12 @@ fi
 echo "══ 5/5 verify ══════════════════════════════════════════"
 sleep 5
 docker compose ps --format "table {{.Name}}\t{{.Status}}"
-printf "health: "; curl -sk -o /dev/null -w "%{http_code}\n" https://localhost/health || true
+# HTTPS is pinned to the LAN IP on this server (HTTPS_BIND_IP in .env, see
+# deploy/fix-https.sh), so https://localhost does not answer. Check the address
+# nginx really listens on; fall back to localhost when it is not pinned.
+HTTPS_HOST=$(grep -E '^HTTPS_BIND_IP=' .env 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '[:space:]"' || true)
+case "$HTTPS_HOST" in ""|0.0.0.0) HTTPS_HOST=localhost ;; esac
+printf "health (%s): " "$HTTPS_HOST"; curl -sk -o /dev/null -w "%{http_code}\n" "https://${HTTPS_HOST}/health" || true
 echo ""
 echo "Done. Hard-refresh the browser (Ctrl+Shift+R)."
 echo "Full report: bash deploy/status.sh"

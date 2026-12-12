@@ -14,7 +14,7 @@ Covered components:
 ## 2. Warranty Period and Milestones
 | Item | Date | Notes |
 |---|---|---|
-| Final Acceptance Date | TBD | Signed by AICC and bidder |
+| Final Acceptance Date | TBD | Signed by the Client and bidder |
 | Warranty Start Date | TBD | Same as final acceptance unless otherwise agreed |
 | Warranty End Date | TBD | Minimum 36 months from start |
 | Mid-term Review | TBD | Optional at month 18 |
@@ -43,7 +43,7 @@ Covered components:
 
 ## 6. Warranty Governance
 - All incidents logged with reference IDs.
-- Monthly warranty report submitted to AICC.
+- Monthly warranty report submitted to the Client.
 - Repeat incidents tracked and corrective actions assigned.
 - Formal approval required for closure of critical incidents.
 
@@ -54,13 +54,13 @@ Covered components:
 - Coordinate all subcontractor obligations.
 - Maintain change records and rollback plans.
 
-### AICC Responsibilities
+### the Client Responsibilities
 - Provide authorized contacts and approval points.
 - Provide timely access to logs, users, and environments.
 - Validate resolution outcomes within agreed windows.
 
 ## 8. Warranty Sign-Off
-| Item | Bidder Lead | AICC Lead | Status | Date |
+| Item | Bidder Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | Scope Confirmed | | | | |
 | Warranty Dates Confirmed | | | | |

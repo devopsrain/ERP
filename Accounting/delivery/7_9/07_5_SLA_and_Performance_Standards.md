@@ -37,7 +37,7 @@ Define measurable service commitments for response, restoration, resolution, ava
 - Define escalation to governance board for repeated misses.
 
 ## 8. Sign-Off
-| Item | Bidder Lead | AICC Lead | Status | Date |
+| Item | Bidder Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | SLA Matrix Approved | | | | |
 | Availability Targets Approved | | | | |

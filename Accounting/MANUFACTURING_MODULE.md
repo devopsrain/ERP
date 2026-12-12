@@ -1,7 +1,7 @@
 # EBMS Manufacturing / Production Module
 
-Functional description of the Manufacturing module, written for the Belayab Cable
-Manufacturing PLC ERP tender. Every section below maps to a requirement in the
+Functional description of the Manufacturing module, written for a cable-manufacturing
+ERP tender. Every section below maps to a requirement in the
 tender's production management list. The module is reached from the main menu
 under **Manufacturing** (`/manufacturing`) and every screen is available in
 English and Amharic, with Ethiopian calendar dates shown beside Gregorian dates.

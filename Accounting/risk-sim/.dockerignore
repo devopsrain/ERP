@@ -7,3 +7,4 @@ quantjourney-bt-main.zip
 __pycache__/
 *.pyc
 .pytest_cache/
+CHANGELOG.md

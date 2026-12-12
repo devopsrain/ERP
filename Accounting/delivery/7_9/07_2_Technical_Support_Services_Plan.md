@@ -46,7 +46,7 @@ Provide ongoing technical support to ensure system stability, availability, secu
 | Recurring incident reduction | Month-over-month improvement |
 
 ## 8. Sign-Off
-| Item | Bidder Lead | AICC Lead | Status | Date |
+| Item | Bidder Lead | Client Lead | Status | Date |
 |---|---|---|---|---|
 | Scope Approved | | | | |
 | Coverage Window Approved | | | | |

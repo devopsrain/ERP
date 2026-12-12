@@ -1,0 +1,64 @@
+{
+  "_note": "DRAFT rules for the CFD paper-trading simulation (app/paper_engine.py). Simulation only: no broker is connected and no order ever leaves this machine. Edit on the host, no rebuild needed; the next daily run picks the file up. Every key is optional: missing keys fall back to the defaults in paper_engine.DEFAULT_RULES. Fractions are fractions (0.08 = 8%).",
+
+  "enabled": true,
+
+  "account": {
+    "starting_equity": 50000,
+    "currency": "USD"
+  },
+
+  "entry": {
+    "_note": "Which screener rows may become a simulated long CFD position. A row must pass ALL of these.",
+    "buckets": ["fresh_momentum", "established_momentum", "long_term_winners"],
+    "tiers": ["A"],
+    "ignore_risk_flags": ["crowded_theme"],
+    "liquidity_tiers": ["A", "B"],
+    "min_price": 5,
+    "skip_if_earnings_within_days": 5,
+    "require_earnings_backed": false,
+    "max_new_per_day": 3
+  },
+
+  "sizing": {
+    "_note": "shares = (equity x risk_per_trade) / (price x stop_pct), then capped by the limits below. If the caps leave less than min_position_fraction of that size, the trade is skipped.",
+    "risk_per_trade": 0.01,
+    "stop_pct": 0.08,
+    "max_position_pct": 0.15,
+    "max_theme_pct": 0.30,
+    "max_positions": 10,
+    "max_gross_leverage": 1.5,
+    "min_position_fraction": 0.25
+  },
+
+  "exit": {
+    "_note": "A position leaves on the first of: stop touched (intraday low), queue tier in exit_tiers, max_holding_bars trading days held.",
+    "exit_tiers": ["C", "D"],
+    "exit_when_dropped": false,
+    "max_holding_bars": 20
+  },
+
+  "cfd": {
+    "_note": "Costs and margin of a retail CFD account. financing_annual is charged on the full notional for every calendar night a long position is held (benchmark rate + broker markup). Check your broker's real figures.",
+    "margin_pct": 0.20,
+    "closeout_level": 0.50,
+    "financing_annual": 0.075,
+    "slippage_bps": 10,
+    "commission_per_trade": 0
+  },
+
+  "risk_gate": {
+    "_note": "Before a new position is planned, the Monte-Carlo engine simulates the whole book including it, using volatility and correlation measured from the last lookback_bars daily closes.",
+    "enabled": true,
+    "max_var_pct": 0.08,
+    "confidence": 0.95,
+    "horizon_days": 20,
+    "lookback_bars": 60,
+    "num_simulations": 4000
+  },
+
+  "safety": {
+    "_note": "No new entries once equity has fallen this far below the starting equity; open positions keep their normal exits.",
+    "max_drawdown_halt": 0.20
+  }
+}

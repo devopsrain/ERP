@@ -1,9 +1,9 @@
-# AICC Support and Maintenance Plan (Section 7)
+# the Client Support and Maintenance Plan (Section 7)
 
 ## 7.1 Warranty Services
 
 ### 7.1.1 Warranty Commitment
-A **3-year (36-month) full warranty** is provided on the complete delivered system, commencing at **final acceptance**. During the warranty period all defects are resolved **at no cost to AICC** — no additional license, labor, travel, or material charges apply to warranty work.
+A **3-year (36-month) full warranty** is provided on the complete delivered system, commencing at **final acceptance**. During the warranty period all defects are resolved **at no cost to the Client** — no additional license, labor, travel, or material charges apply to warranty work.
 
 ### 7.1.2 Warranty Schedule
 | Component | Warranty Start | Warranty End | Coverage |
@@ -53,7 +53,7 @@ Support services include:
 ### 7.3.1 Three-Tier Support Model
 | Tier | Owner | Responsibilities |
 |---|---|---|
-| **L1 — User Assistance & Logging** | AICC internal support unit | First point of contact; user guidance ("how do I…"), password/account assistance, issue logging and classification, ticket creation, resolution of known issues from the knowledge base and runbooks. |
+| **L1 — User Assistance & Logging** | the Client's internal support unit | First point of contact; user guidance ("how do I…"), password/account assistance, issue logging and classification, ticket creation, resolution of known issues from the knowledge base and runbooks. |
 | **L2 — Technical Support** | Vendor support engineers | Functional and technical troubleshooting, configuration fixes, data corrections, DB queries, log analysis, performance investigation, workaround provision. |
 | **L3 — Code-Level Fixes** | Vendor engineering team | Source-code defect fixes, schema changes, security patches, and enhancement development; delivered via the git/Azure Pipelines CI pipeline and deployed through the standard release process with regression testing (including the template render-test harness). |
 
@@ -69,7 +69,7 @@ Support services include:
 ## 7.4 Support Strategy and Structure
 
 ### 7.4.1 Shared Support Model
-- **AICC internal support unit — L1.** Staffed by AICC administrators trained during knowledge transfer; owns user assistance, triage, ticket logging, and first-line resolution from runbooks.
+- **the Client's internal support unit — L1.** Staffed by Client administrators trained during knowledge transfer; owns user assistance, triage, ticket logging, and first-line resolution from runbooks.
 - **Vendor — L2/L3.** Owns technical troubleshooting, DBA work, code-level fixes, security patching, and releases. Remote support is performed over the Tailscale-secured private network; on-site engagement per Section 7.6.
 
 ### 7.4.2 Escalation Chain
@@ -78,12 +78,12 @@ Support services include:
 | 1 | L1 → L2 (vendor support engineer) | Immediately for Critical/High; within 4 business hours if L1 cannot resolve Medium/Low |
 | 2 | L2 → L3 (vendor engineering) | Within 2 hours for Critical if no workaround; within 1 business day for High |
 | 3 | L3 → Vendor delivery manager | Critical unresolved after 4 hours, or any SLA breach |
-| 4 | Delivery manager → AICC management + vendor executive sponsor | Critical unresolved after 8 hours; repeated SLA breaches; monthly service review items |
+| 4 | Delivery manager → Client management + vendor executive sponsor | Critical unresolved after 8 hours; repeated SLA breaches; monthly service review items |
 
 ### 7.4.3 Knowledge Transfer
-- **Administrator training** — formal sessions for AICC system administrators and L1 staff covering module administration, user/role management, and multi-company setup.
+- **Administrator training** — formal sessions for Client system administrators and L1 staff covering module administration, user/role management, and multi-company setup.
 - **Runbooks** — operational runbooks handed over and maintained, including the deployment/update workflow (git pull + rebuild), the `deploy/status.sh` health report, backup operation and **backup verification / test-restore procedures**, TLS certificate management, and Tailscale access management.
-- **Quarterly service reviews** — joint AICC/vendor reviews of ticket trends, SLA performance, backup verification results, capacity/performance data, and the enhancement backlog; runbooks and the knowledge base updated after each review.
+- **Quarterly service reviews** — joint Client/vendor reviews of ticket trends, SLA performance, backup verification results, capacity/performance data, and the enhancement backlog; runbooks and the knowledge base updated after each review.
 - **Handover checkpoints per release phase** — each release ships with updated documentation and a changelog; knowledge transfer is re-validated at each checkpoint.
 
 ## 7.5 Service Levels and Performance Standards
@@ -130,7 +130,7 @@ Beyond the per-severity SLA ceilings in 7.5.1, the following **average** resolut
 
 ### 7.5.5 Incident Management
 - Every incident is logged as a ticket with severity, timestamps, owner, and resolution notes — the ticket record is the SLA measurement source.
-- Status updates to AICC: Critical — hourly until restored; High — twice daily; Medium/Low — on state change.
+- Status updates to the Client: Critical — hourly until restored; High — twice daily; Medium/Low — on state change.
 - Recurring incidents (same root cause ≥ 3 times per quarter) are escalated to problem management and tracked to permanent elimination.
 - Incident trends, SLA attainment, and average resolution times per failure type are reported monthly and reviewed quarterly (7.4.3).
 
@@ -149,7 +149,7 @@ On-site engagement is provided for:
 - **Critical system failures** that cannot be restored remotely (dispatch per 7.5.4 and the availability targets in 7.7).
 - **Hardware and infrastructure incidents** at the hosting location.
 - **Major upgrade windows** and planned maintenance requiring physical presence.
-- Scheduled on-site visits (e.g. quarterly service reviews, training sessions) as agreed with AICC.
+- Scheduled on-site visits (e.g. quarterly service reviews, training sessions) as agreed with the Client.
 
 ## 7.7 Local Support Capability (Ethiopia)
 An **Ethiopia-based, qualified technical support team** is committed for the full support and maintenance period (aligned with the detailed capability package in `delivery/7_9/07_7_Local_Support_Capability_Ethiopia.md`):
@@ -163,10 +163,10 @@ An **Ethiopia-based, qualified technical support team** is committed for the ful
 - **Evidence package** provided with the bid: team CVs and certifications, local office proof and contact channels, employment/engagement letters, and OEM/developer support commitment letters where applicable.
 
 ## 7.8 Subcontractor and Third-Party Support
-- The **prime contractor retains full, undivided responsibility** for all support and warranty outcomes, including work performed by subcontractors or third parties and any third-party-developed components — AICC always has a single accountable counterpart.
+- The **prime contractor retains full, undivided responsibility** for all support and warranty outcomes, including work performed by subcontractors or third parties and any third-party-developed components — the Client always has a single accountable counterpart.
 - Subcontractor obligations (SLAs, warranty terms, escalation duties, confidentiality/data-protection) are flowed down contractually; subcontractor performance is monitored by the prime contractor and reported at service reviews.
-- **Service continuity guarantee:** if a subcontractor or third party fails, withdraws, or is replaced, the prime contractor assumes or re-assigns the work without interruption to support services or degradation of SLA commitments; AICC-facing contacts, escalation paths, and SLAs remain unchanged.
-- Any change of subcontractor is notified to AICC in advance, with knowledge transfer completed before handover.
+- **Service continuity guarantee:** if a subcontractor or third party fails, withdraws, or is replaced, the prime contractor assumes or re-assigns the work without interruption to support services or degradation of SLA commitments; Client-facing contacts, escalation paths, and SLAs remain unchanged.
+- Any change of subcontractor is notified to the Client in advance, with knowledge transfer completed before handover.
 
 ## 7.9 Documentation and Knowledge Transfer
 
@@ -183,8 +183,8 @@ An **Ethiopia-based, qualified technical support team** is committed for the ful
 All documentation is versioned with the source code; each release ships with updated documentation and a changelog (see 7.4.3).
 
 ### 7.9.2 Knowledge Transfer Program
-- **Formal training sessions** for AICC system administrators and L1 support staff: module administration, user/role management, multi-company setup, and operational tooling.
-- **Operations handover** — supervised execution of the runbooks (deploy, health check, backup/restore) by AICC staff before acceptance.
+- **Formal training sessions** for Client system administrators and L1 support staff: module administration, user/role management, multi-company setup, and operational tooling.
+- **Operations handover** — supervised execution of the runbooks (deploy, health check, backup/restore) by Client staff before acceptance.
 - **Handover checkpoints per release phase** with re-validation of transferred knowledge; competence sign-off recorded per the knowledge transfer plan (`delivery/7_9/02_Knowledge_Transfer_Plan_Schedule_Curriculum_and_Signoff.md`).
 - **Continuous transfer** — knowledge base and runbooks updated after each quarterly service review.
 
